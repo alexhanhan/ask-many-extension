@@ -77,10 +77,13 @@ const panelState = {
   lockedSites: new Set(['gemini']), geminiUrl: null,
 };
 let panelListener;
+let pendingFrameTimeout;
 const panelContext = vm.createContext({
   A, state: panelState, document: panelDocument, SITE_THEMES: {},
   DIAGNOSTIC_VERSION: 'send-20261020-2',
-  activeSynthesisToken: 0, logDiagnostic() {}, paintDots() {}, setTimeout() {},
+  activeSynthesisToken: 0, logDiagnostic() {}, paintDots() {},
+  setTimeout(fn) { pendingFrameTimeout = fn; return fn; },
+  clearTimeout(fn) { if (pendingFrameTimeout === fn) pendingFrameTimeout = null; },
   $: (selector) => panelDocument.querySelector(selector),
   el: (tag, props = {}) => {
     const node = panelDocument.createElement(tag);
@@ -94,7 +97,7 @@ const panelContext = vm.createContext({
   chrome: { runtime: { id: 'test', onMessage: { addListener(fn) { panelListener = fn; } } } },
 });
 const panelSource = read('panel.js');
-vm.runInContext(panelSource.slice(panelSource.indexOf('chrome.runtime.onMessage.addListener'), panelSource.indexOf('function send(')), panelContext);
+vm.runInContext(panelSource.slice(panelSource.indexOf('const frameLoadTimers'), panelSource.indexOf('function send(')), panelContext);
 vm.runInContext(panelSource.slice(panelSource.indexOf('function makeCol('), panelSource.indexOf('const setMeta')), panelContext);
 panelDocument.getElementById('main').append(panelContext.makeCol(gemini));
 assert.equal(panelDocument.getElementById('btn-account-gemini').textContent, '切换账号');
@@ -138,7 +141,18 @@ function request(msg, sender) {
   assert.equal(panelState.lockedSites.has('gemini'), false);
   assert.equal(panelState.judgePrompt, '');
   assert.equal(panelContext.activeSynthesisToken, 1);
+  const geminiCol = panelDocument.getElementById('col-gemini');
+  assert.equal(geminiCol.querySelector('.fallback a').href, 'https://gemini.google.com/u/2/app');
+  pendingFrameTimeout();
+  assert(geminiCol.classList.contains('blocked'));
+  await geminiCol.querySelector('.fallback button').onclick();
+  assert(!geminiCol.classList.contains('blocked'));
+  assert(geminiCol.querySelector('.reload-btn').disabled);
+  pendingFrameTimeout();
+  assert(geminiCol.classList.contains('blocked'));
   panelListener({ type: 'frame-ready', siteId: 'gemini', inFrame: true }, { tab: { id: 10 }, frameId: 5 });
+  assert(!geminiCol.classList.contains('blocked'), 'late registration must reveal the model');
+  assert(!geminiCol.querySelector('.reload-btn').disabled);
   assert.equal(panelState.frames.get('gemini').frameId, 5);
   assert.equal(panelState.geminiReloadPending, false);
   assert.equal(panelDocument.getElementById('meta-gemini').textContent, '账号已切换，已连接');

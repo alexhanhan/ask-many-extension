@@ -354,6 +354,52 @@
     flex: none;
     gap: 12px;
   }
+  .layout-bar[hidden], #inputArea[hidden], .restore-tab[hidden] {
+    display: none;
+  }
+  .section-toggle {
+    white-space: nowrap;
+  }
+  .section-toggle::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-1.5px) rotate(45deg);
+  }
+  .section-toggle.points-up::before {
+    transform: translateY(1.5px) rotate(225deg);
+  }
+  .restore-tab {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 41;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 11px;
+    line-height: 16px;
+    cursor: pointer;
+  }
+  .restore-tab:hover, .restore-tab:focus-visible {
+    color: #4f46e5;
+    background: #eef2ff;
+  }
+  .restore-tab[aria-controls="layoutBar"] {
+    top: 0;
+    border-radius: 0 0 8px 8px;
+  }
+  .restore-tab[aria-controls="inputArea"] {
+    bottom: 0;
+    border-radius: 8px 8px 0 0;
+  }
   .layout-info {
     display: flex;
     align-items: center;
@@ -693,6 +739,9 @@
   .col-btn:disabled {
     opacity: 0.25;
     cursor: not-allowed;
+  }
+  .col-btn.reload-btn {
+    font-size: 16px;
   }
   .col-btn.account-btn {
     width: auto;
@@ -1599,7 +1648,7 @@
 </aside>
 
 <div class="main-area">
-  <div class="layout-bar">
+  <div class="layout-bar" id="layoutBar">
     <div class="layout-info">
       <button class="sidebar-toggle-btn" id="btnToggleSidebar" title="收起/展开侧边栏 (Ctrl+B)">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
@@ -1609,6 +1658,7 @@
       </button>
       <span class="layout-title">展示布局</span>
       <span class="layout-count" id="enabledCount">已选 0 个模型</span>
+      <button type="button" class="tool-btn section-toggle points-up" aria-controls="layoutBar" aria-expanded="true">隐藏布局栏</button>
     </div>
     <div class="layout-tools">
       <div class="mode-switch">
@@ -1636,6 +1686,8 @@
     </div>
   </div>
 
+  <button type="button" class="restore-tab section-toggle" aria-controls="layoutBar" aria-expanded="false" hidden>显示布局栏</button>
+
   <main id="cols" class="mode-grid"></main>
 
   <footer id="inputArea">
@@ -1661,6 +1713,7 @@
             <svg class="icon-collapse" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" style="display:none;"><path d="M4 14h6v6m-6-6l7 7m7-17l-7 7m7-7v6h-6"/></svg>
             <span>展开</span>
           </button>
+          <button type="button" class="tool-btn section-toggle" aria-controls="inputArea" aria-expanded="true">隐藏输入区</button>
         </div>
         <input type="file" id="fileInput" multiple hidden>
         <input type="file" id="imageInput" accept="image/*" multiple hidden>
@@ -1699,6 +1752,7 @@
       <span id="status" role="status" aria-live="polite"></span>
     </div>
   </footer>
+  <button type="button" class="restore-tab section-toggle points-up" aria-controls="inputArea" aria-expanded="false" hidden>显示输入区</button>
 </div>
 
 <dialog id="dlg">

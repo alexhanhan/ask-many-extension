@@ -29,6 +29,8 @@ const STORE_AUTO_JUDGE_KEY = 'askmany:auto_judge';
 const STORE_JUDGE_ASK_KEY = 'askmany:judge_ask';
 const STORE_JUDGE_COMPARE_KEY = 'askmany:judge_compare';
 const STORE_SIDEBAR_COLLAPSED_KEY = 'askmany:sidebar_collapsed';
+const STORE_LAYOUT_BAR_HIDDEN_KEY = 'askmany:layout_bar_hidden';
+const STORE_INPUT_AREA_HIDDEN_KEY = 'askmany:input_area_hidden';
 const STORE_INPUT_HEIGHT_KEY = 'askmany:input_height';
 const STORE_COL_RATIOS_KEY = 'askmany:col_ratios';
 const state = {
@@ -218,6 +220,28 @@ function renderChips() {
 }
 
 // ------------------------------------------------------------------ frame 发现
+const frameLoadTimers = new Map();
+
+function finishFrameLoad(siteId, connected) {
+  clearTimeout(frameLoadTimers.get(siteId));
+  frameLoadTimers.delete(siteId);
+  const col = document.getElementById(`col-${siteId}`);
+  if (!col) return;
+  col.classList.toggle('blocked', !connected);
+  const reloadButton = col.querySelector('.reload-btn');
+  reloadButton.disabled = false;
+  if (col.querySelector('.meta').textContent === '正在刷新…') {
+    setMeta(siteId, '');
+  }
+}
+
+function watchFrameLoad(siteId) {
+  clearTimeout(frameLoadTimers.get(siteId));
+  const timer = setTimeout(() => finishFrameLoad(siteId, false), 12000);
+  frameLoadTimers.set(siteId, timer);
+  return timer;
+}
+
 // content script 启动时会发 frame-ready；面板据此知道每个站点落在哪个 frameId。
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (msg?.type === 'site-send-progress') {
@@ -247,7 +271,9 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
       state.geminiReloadPending = true;
       state.frames.delete('gemini');
       document.getElementById('col-gemini')?.classList.remove('blocked', 'judge-analyzing', 'judge-finished');
+      watchFrameLoad('gemini');
       frame.src = msg.url;
+      document.querySelector('#col-gemini .fallback a').href = msg.url;
       setMeta('gemini', '账号已切换，加载中…');
       $('#status').textContent = 'Gemini 账号已同步，请在页面加载完成后开始新一轮提问';
       respond({ ok: true });
@@ -257,6 +283,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   if (msg?.type === 'frame-ready' && sender.tab?.id === state.tabId &&
       sender.frameId > 0 && msg.inFrame === true && A.byId(msg.siteId)) {
     state.frames.set(msg.siteId, { tabId: sender.tab.id, frameId: sender.frameId });
+    finishFrameLoad(msg.siteId, true);
     if (msg.siteId === 'gemini' && state.geminiReloadPending) {
       state.geminiReloadPending = false;
       setMeta('gemini', '账号已切换，已连接');
@@ -611,7 +638,7 @@ function paintDots() {
     if (!dot) continue;
     const on = state.enabled.has(a.id);
     const ready = state.frames.has(a.id);
-    dot.className = 'dot' + (on ? (ready ? ' live' : ' warn') : '');
+    dot.className = 'model-dot' + (on ? (ready ? ' live' : ' warn') : '');
     dot.title = !on ? '未启用' : ready ? '已就绪' : '加载中或被拦截';
   }
 }
@@ -1120,6 +1147,29 @@ function toggleSidebar(forceState) {
   chrome.storage.local.set({ [STORE_SIDEBAR_COLLAPSED_KEY]: willCollapse });
 }
 
+function initSectionVisibility(sectionId, storageKey, saved) {
+  const section = document.getElementById(sectionId);
+  const hideButton = section.querySelector('.section-toggle');
+  const restoreButton = $(`.restore-tab[aria-controls="${sectionId}"]`);
+
+  const apply = (hidden) => {
+    section.hidden = hidden;
+    restoreButton.hidden = !hidden;
+    hideButton.setAttribute('aria-expanded', String(!hidden));
+    restoreButton.setAttribute('aria-expanded', String(!hidden));
+    syncFooterResizerAria();
+  };
+  const toggle = () => {
+    const hidden = !section.hidden;
+    apply(hidden);
+    (hidden ? restoreButton : hideButton).focus({ preventScroll: true });
+    chrome.storage.local.set({ [storageKey]: hidden });
+  };
+  apply(saved[storageKey] === true);
+  hideButton.addEventListener('click', toggle);
+  restoreButton.addEventListener('click', toggle);
+}
+
 function setLayoutMode(mode) {
   const validModes = ['grid', 'scroll', 'col-2', 'col-3'];
   if (!validModes.includes(mode)) mode = 'grid';
@@ -1243,7 +1293,12 @@ function makeCol(a) {
   });
   colBtn.onclick = (e) => { e.stopPropagation(); toggleCollapse(a.id); };
 
-  actions.append(leftBtn, rightBtn, judgeBtn, maxBtn, colBtn);
+  const reloadBtn = el('button', {
+    type: 'button', className: 'col-btn reload-btn', textContent: '↻',
+    title: `刷新 ${a.name} 页面`,
+  });
+  reloadBtn.setAttribute('aria-label', reloadBtn.title);
+  actions.append(leftBtn, rightBtn, reloadBtn, judgeBtn, maxBtn, colBtn);
   if (a.accountChooserUrl) {
     const accountBtn = el('button', {
       className: 'col-btn account-btn', title: '在新页签切换账号并同步回此窗口',
@@ -1334,19 +1389,36 @@ function makeCol(a) {
   });
 
   const fb = el('div', { className: 'fallback' });
+  const loginLink = el('a', { textContent: '在新标签页打开 →', href: frame.src, target: '_blank', rel: 'noopener' });
+  const retryBtn = el('button', { type: 'button', className: 'tool-btn', textContent: '登录后刷新此模型' });
+
+  async function reloadFrame() {
+    if (reloadBtn.disabled) return;
+    reloadBtn.disabled = true;
+    const reloadCurrent = state.frames.has(a.id) ? send(a.id, { type: 'reload-frame' }, 1500) : null;
+    state.frames.delete(a.id);
+    state.lockedSites.delete(a.id);
+    col.classList.remove('blocked', 'judge-analyzing', 'judge-finished');
+    setMeta(a.id, '正在刷新…');
+    paintDots();
+    const timer = watchFrameLoad(a.id);
+    // 已连接时由站点刷新当前对话。登录跳转或嵌入失败时，从该模型的入口重新加载。
+    if (reloadCurrent && (await reloadCurrent.catch(() => null))?.ok) return;
+    if (frameLoadTimers.get(a.id) === timer) frame.src = loginLink.href;
+  }
+
+  reloadBtn.onclick = reloadFrame;
+  retryBtn.onclick = reloadFrame;
   fb.append(
     el('div', { textContent: `${a.name} 未能嵌入。` }),
     el('div', { textContent: '可能是未登录、需要人机验证，或该站点新增了嵌套限制。' }),
-    (() => { const link = el('a', { textContent: '在新标签页打开 →', href: a.url });
-             link.target = '_blank'; return link; })()
+    loginLink, retryBtn
   );
 
   col.append(h, participationBar, frame, fb);
 
   // iframe 被网络层拦掉时不会触发 error，只能靠"迟迟没有 frame-ready"判断。
-  setTimeout(() => {
-    if (!state.frames.has(a.id)) col.classList.add('blocked');
-  }, 12000);
+  watchFrameLoad(a.id);
 
   return col;
 }
@@ -2355,7 +2427,7 @@ function getFooterMaxHeight() {
 function syncFooterResizerAria() {
   const q = $('#q');
   const resizer = $('#footerResizer');
-  if (!q || !resizer) return;
+  if (!q || !resizer || $('#inputArea').hidden) return;
   resizer.setAttribute('aria-valuemin', '38');
   resizer.setAttribute('aria-valuemax', String(getFooterMaxHeight()));
   resizer.setAttribute('aria-valuenow', String(Math.round(q.getBoundingClientRect().height)));
@@ -2457,10 +2529,10 @@ function initFooterResize() {
       if (document.body.classList.contains('is-resizing-footer')) return;
       for (const entry of entries) {
         const h = Math.round(entry.contentRect.height);
+        clearTimeout(roTimer);
         if (h > 0) {
-          clearTimeout(roTimer);
           roTimer = setTimeout(() => {
-            applyInputHeight(h, true);
+            if (!$('#inputArea').hidden) applyInputHeight(h, true);
           }, 300);
         }
       }
@@ -2481,6 +2553,8 @@ function initFooterResize() {
     STORE_JUDGE_ASK_KEY,
     STORE_JUDGE_COMPARE_KEY,
     STORE_SIDEBAR_COLLAPSED_KEY,
+    STORE_LAYOUT_BAR_HIDDEN_KEY,
+    STORE_INPUT_AREA_HIDDEN_KEY,
     STORE_INPUT_HEIGHT_KEY,
     STORE_COL_RATIOS_KEY,
   ]);
@@ -2595,10 +2669,12 @@ function initFooterResize() {
   setLayoutMode(savedLayout);
   updateCount();
 
+  initSectionVisibility('layoutBar', STORE_LAYOUT_BAR_HIDDEN_KEY, saved);
   const savedHeight = saved[STORE_INPUT_HEIGHT_KEY];
   if (savedHeight && savedHeight >= 38) {
     applyInputHeight(savedHeight, false);
   }
+  initSectionVisibility('inputArea', STORE_INPUT_AREA_HIDDEN_KEY, saved);
   initFooterResize();
 
   await chrome.runtime.sendMessage({ type: 'ensure-framing' }).catch(() => {});

@@ -114,6 +114,12 @@
       sendResponse(reply);
     };
 
+    if (msg.type === 'reload-frame') {
+      respond({ ok: true });
+      setTimeout(() => location.reload(), 0);
+      return false;
+    }
+
     if (msg.type === 'ping') {
       respond({ ok: true, siteId: site.id, hasInput: !!site.input(document) });
       return true;
