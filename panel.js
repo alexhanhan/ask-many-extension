@@ -32,6 +32,7 @@ const STORE_SIDEBAR_COLLAPSED_KEY = 'askmany:sidebar_collapsed';
 const STORE_LAYOUT_BAR_HIDDEN_KEY = 'askmany:layout_bar_hidden';
 const STORE_INPUT_AREA_HIDDEN_KEY = 'askmany:input_area_hidden';
 const STORE_INPUT_HEIGHT_KEY = 'askmany:input_height';
+const STORE_FOOTER_VIEW_KEY = 'askmany:footer_view';
 const STORE_COL_RATIOS_KEY = 'askmany:col_ratios';
 const state = {
   tabId: null,
@@ -54,7 +55,6 @@ const state = {
   judgePromptJudgeId: null, // 最近一次对比提示词绑定的裁判，避免切换裁判后错派
   currentRun: null, // 当前一轮提问的参与快照与已收集回答
   lockedSites: new Set(), // 正在生成裁决的站点，避免新一轮并发写入同一 iframe
-  inputHeight: null, // 底部输入框高度（px）
   colRatios: {}, // { [siteId]: number } 各列的相对 flex 比例或宽度
 };
 
@@ -1157,7 +1157,6 @@ function initSectionVisibility(sectionId, storageKey, saved) {
     restoreButton.hidden = !hidden;
     hideButton.setAttribute('aria-expanded', String(!hidden));
     restoreButton.setAttribute('aria-expanded', String(!hidden));
-    syncFooterResizerAria();
   };
   const toggle = () => {
     const hidden = !section.hidden;
@@ -2410,135 +2409,119 @@ dlgTabs.forEach((tab) => {
   });
 });
 
-// --------------------------------------------------------------------- 底部输入框高度调整
-function getFooterMaxHeight() {
-  const q = $('#q');
+// 顶部手柄调整整个输入区，占用的高度可降到零。每种模式单独记住拖动后的大小。
+function initFooterResize(saved) {
   const footer = $('#inputArea');
-  const layoutBar = $('.layout-bar');
-  if (!q) return 500;
-  const fixedFooterHeight = footer
-    ? footer.getBoundingClientRect().height - q.getBoundingClientRect().height
-    : 0;
-  const available = window.innerHeight - (layoutBar?.getBoundingClientRect().height || 0)
-    - fixedFooterHeight - 160;
-  return Math.max(38, Math.min(500, Math.round(window.innerHeight * 0.6), Math.round(available)));
-}
-
-function syncFooterResizerAria() {
-  const q = $('#q');
-  const resizer = $('#footerResizer');
-  if (!q || !resizer || $('#inputArea').hidden) return;
-  resizer.setAttribute('aria-valuemin', '38');
-  resizer.setAttribute('aria-valuemax', String(getFooterMaxHeight()));
-  resizer.setAttribute('aria-valuenow', String(Math.round(q.getBoundingClientRect().height)));
-}
-
-function applyInputHeight(h, save = true) {
-  const q = $('#q');
-  const btn = $('#expandInputBtn');
-  if (!q) return;
-
-  if (h && h >= 38) {
-    const nextHeight = Math.max(38, Math.min(getFooterMaxHeight(), Math.round(h)));
-    q.style.height = `${nextHeight}px`;
-    state.inputHeight = nextHeight;
-    if (btn) {
-      const isExpanded = nextHeight >= 130;
-      const iconExpand = btn.querySelector('.icon-expand');
-      const iconCollapse = btn.querySelector('.icon-collapse');
-      const span = btn.querySelector('span');
-      if (iconExpand) iconExpand.style.display = isExpanded ? 'none' : '';
-      if (iconCollapse) iconCollapse.style.display = isExpanded ? '' : 'none';
-      if (span) span.textContent = isExpanded ? '收起' : '展开';
-    }
-    if (save) chrome.storage.local.set({ [STORE_INPUT_HEIGHT_KEY]: nextHeight });
-  } else {
-    q.style.height = '';
-    state.inputHeight = null;
-    if (btn) {
-      const iconExpand = btn.querySelector('.icon-expand');
-      const iconCollapse = btn.querySelector('.icon-collapse');
-      const span = btn.querySelector('span');
-      if (iconExpand) iconExpand.style.display = '';
-      if (iconCollapse) iconCollapse.style.display = 'none';
-      if (span) span.textContent = '展开';
-    }
-    if (save) chrome.storage.local.remove(STORE_INPUT_HEIGHT_KEY);
-  }
-  syncFooterResizerAria();
-}
-
-function initFooterResize() {
+  const body = $('#footerBody');
   const resizer = $('#footerResizer');
   const q = $('#q');
+  const modeBtn = $('#compactInputBtn');
   const expandBtn = $('#expandInputBtn');
-  if (!resizer || !q) return;
+  const stored = saved[STORE_FOOTER_VIEW_KEY] ?? {};
+  const validHeight = (h) => Number.isFinite(h) && h >= 0;
+  const view = {
+    compact: stored.compact === true,
+    fullHeight: validHeight(stored.fullHeight) ? stored.fullHeight : null,
+    compactHeight: validHeight(stored.compactHeight) ? stored.compactHeight : null,
+  };
+  const heightKey = () => view.compact ? 'compactHeight' : 'fullHeight';
+  const save = () => chrome.storage.local.set({ [STORE_FOOTER_VIEW_KEY]: { ...view } });
+  // 低于完整工具栏所需空间时改用单行排版，拖动仍按像素连续调整。
+  const singleRowBelow = 100;
+
+  function maxHeight() {
+    const mainStyle = getComputedStyle($('#cols'));
+    return Math.max(0, footer.parentElement.clientHeight - $('#layoutBar').offsetHeight
+      - parseFloat(mainStyle.paddingTop) - parseFloat(mainStyle.paddingBottom));
+  }
+
+  function syncControls() {
+    if (footer.hidden) return;
+    resizer.setAttribute('aria-valuemax', String(maxHeight()));
+    resizer.setAttribute('aria-valuenow', String(footer.offsetHeight));
+    resizer.setAttribute('aria-valuetext', `${footer.offsetHeight} 像素`);
+    const expanded = q.offsetHeight >= 130;
+    expandBtn.querySelector('.icon-expand').style.display = expanded ? 'none' : '';
+    expandBtn.querySelector('.icon-collapse').style.display = expanded ? '' : 'none';
+    expandBtn.querySelector('span').textContent = expanded ? '收起' : '展开';
+  }
+
+  function render() {
+    const height = view[heightKey()];
+    const compact = view.compact || (height !== null && height < singleRowBelow);
+    footer.classList.toggle('is-compact', compact);
+    footer.classList.toggle('is-sized', height !== null);
+    footer.classList.toggle('at-bottom', height === 0);
+    body.inert = height === 0;
+    footer.style.height = height === null ? '' : `${height}px`;
+    q.style.removeProperty('height');
+    q.rows = compact ? 1 : 2;
+    modeBtn.textContent = compact ? '完整模式' : '精简模式';
+    syncControls();
+  }
+
+  function setHeight(height) {
+    view[heightKey()] = height === null ? null : Math.max(0, Math.min(maxHeight(), Math.round(height)));
+    render();
+  }
+
+  // 旧版本保存的是文本框高度，需计入其余控件后再恢复。
+  if (!saved[STORE_FOOTER_VIEW_KEY] && validHeight(saved[STORE_INPUT_HEIGHT_KEY])) {
+    q.style.height = `${saved[STORE_INPUT_HEIGHT_KEY]}px`;
+    view.fullHeight = footer.offsetHeight;
+  }
+  render();
+
+  modeBtn.addEventListener('click', () => {
+    view.compact = !footer.classList.contains('is-compact');
+    if (!view.compact && view.fullHeight !== null && view.fullHeight < singleRowBelow) {
+      view.fullHeight = null;
+    }
+    render();
+    save();
+  });
 
   resizer.addEventListener('pointerdown', (e) => {
     const startY = e.clientY;
-    const startHeight = q.getBoundingClientRect().height;
-
+    const startHeight = footer.offsetHeight;
+    const bottom = footer.getBoundingClientRect().bottom;
     startPointerDrag(e, {
       bodyClass: 'is-resizing-footer',
       activeElement: resizer,
-      onMove: (ev) => {
-        const deltaY = startY - ev.clientY; // 向上拖拽为增大高度
-        const newH = Math.max(38, Math.min(getFooterMaxHeight(), Math.round(startHeight + deltaY)));
-        applyInputHeight(newH, false);
-      },
-      onEnd: () => applyInputHeight(Math.round(q.getBoundingClientRect().height), true),
+      onMove: (ev) => setHeight(ev.clientY >= bottom - 1 ? 0 : startHeight + startY - ev.clientY),
+      onEnd: save,
     });
   });
 
-  // 双击顶部手柄快速恢复默认高度
-  resizer.addEventListener('dblclick', () => {
-    applyInputHeight(null, true);
-  });
-
+  const resetHeight = () => { setHeight(null); save(); };
+  resizer.addEventListener('dblclick', resetHeight);
   resizer.addEventListener('keydown', (e) => {
     if (!['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) return;
     e.preventDefault();
-    if (e.key === 'Home') {
-      applyInputHeight(null, true);
-      return;
-    }
+    if (e.key === 'Home') return resetHeight();
     const delta = (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 40 : 16);
-    const newH = Math.max(38, Math.min(getFooterMaxHeight(), Math.round(q.getBoundingClientRect().height + delta)));
-    applyInputHeight(newH, true);
+    setHeight(footer.offsetHeight + delta);
+    save();
   });
 
-  window.addEventListener('resize', syncFooterResizerAria);
-  syncFooterResizerAria();
+  expandBtn.addEventListener('click', () => {
+    setHeight(q.offsetHeight >= 130 ? null : footer.offsetHeight - q.offsetHeight + 220);
+    save();
+  });
 
-  // 展开/收起快捷按钮
-  if (expandBtn) {
-    expandBtn.addEventListener('click', () => {
-      const currentH = q.getBoundingClientRect().height;
-      if (currentH < 130) {
-        applyInputHeight(220, true);
-      } else {
-        applyInputHeight(null, true);
-      }
-    });
-  }
+  // 原生文本框右下角拖动会写入内联高度。让外层随内容伸缩，仅保存用户实际调整的结果。
+  let nativeSaveTimer;
+  new MutationObserver(() => {
+    if (!q.style.height || footer.hidden || footer.classList.contains('is-compact')) return;
+    footer.style.removeProperty('height');
+    footer.classList.remove('is-sized');
+    view.fullHeight = footer.offsetHeight;
+    clearTimeout(nativeSaveTimer);
+    nativeSaveTimer = setTimeout(save, 200);
+  }).observe(q, { attributes: true, attributeFilter: ['style'] });
 
-  // 监听 textarea 原生缩放并自动记录持久化
-  if (window.ResizeObserver) {
-    let roTimer = null;
-    const ro = new ResizeObserver((entries) => {
-      if (document.body.classList.contains('is-resizing-footer')) return;
-      for (const entry of entries) {
-        const h = Math.round(entry.contentRect.height);
-        clearTimeout(roTimer);
-        if (h > 0) {
-          roTimer = setTimeout(() => {
-            if (!$('#inputArea').hidden) applyInputHeight(h, true);
-          }, 300);
-        }
-      }
-    });
-    ro.observe(q);
-  }
+  const observer = new ResizeObserver(syncControls);
+  for (const node of [footer, q, $('#layoutBar'), footer.parentElement]) observer.observe(node);
 }
 
 (async () => {
@@ -2556,6 +2539,7 @@ function initFooterResize() {
     STORE_LAYOUT_BAR_HIDDEN_KEY,
     STORE_INPUT_AREA_HIDDEN_KEY,
     STORE_INPUT_HEIGHT_KEY,
+    STORE_FOOTER_VIEW_KEY,
     STORE_COL_RATIOS_KEY,
   ]);
   const ids = saved[STORE_KEY];
@@ -2670,12 +2654,8 @@ function initFooterResize() {
   updateCount();
 
   initSectionVisibility('layoutBar', STORE_LAYOUT_BAR_HIDDEN_KEY, saved);
-  const savedHeight = saved[STORE_INPUT_HEIGHT_KEY];
-  if (savedHeight && savedHeight >= 38) {
-    applyInputHeight(savedHeight, false);
-  }
+  initFooterResize(saved);
   initSectionVisibility('inputArea', STORE_INPUT_AREA_HIDDEN_KEY, saved);
-  initFooterResize();
 
   await chrome.runtime.sendMessage({ type: 'ensure-framing' }).catch(() => {});
 })();

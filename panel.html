@@ -784,16 +784,23 @@
 
   /* ------------------- 底部控制台 ------------------- */
   footer {
-    flex: none;
+    flex: 0 1 auto;
+    min-height: 0;
     background: #ffffff;
-    padding: 12px 18px 14px;
-    border-top: 1px solid var(--border-light);
     box-shadow: 0 -4px 20px rgba(15, 23, 42, 0.04);
     display: flex;
     flex-direction: column;
-    gap: 8px;
     z-index: 5;
     position: relative;
+  }
+  .footer-body {
+    min-height: 0;
+    overflow: auto;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 18px 14px;
   }
 
   /* 顶部拖拽调整高度控制器 */
@@ -822,6 +829,8 @@
     background: rgba(148, 163, 184, 0.2);
     transition: background 0.15s ease;
   }
+  footer.at-bottom .footer-resizer { top: -14px; }
+  footer.at-bottom .footer-body { visibility: hidden; }
   .footer-resizer-handle {
     width: 44px;
     height: 3px;
@@ -872,12 +881,15 @@
 
   .input-row {
     display: flex;
+    flex: 1 0 auto;
     gap: 12px;
     align-items: flex-end;
   }
 
   .input-wrapper {
     flex: 1;
+    align-self: stretch;
+    min-width: 0;
     background: #f8fafc;
     border: 1.5px solid var(--border-light);
     border-radius: 14px;
@@ -905,10 +917,11 @@
     line-height: 1.5;
     color: var(--text-primary);
     resize: vertical;
-    min-height: 38px;
-    max-height: min(500px, 60vh);
+    min-height: 0;
+    flex: 1 1 auto;
     outline: none;
   }
+  footer.is-sized textarea { height: 0; }
   textarea::placeholder { color: #94a3b8; }
 
   .input-toolbar {
@@ -996,6 +1009,7 @@
   /* 动作按钮 */
   .action-btns {
     display: flex;
+    align-items: center;
     gap: 8px;
     flex: none;
   }
@@ -1092,6 +1106,51 @@
     font-weight: 500;
     color: #475569;
   }
+
+  /* 精简模式沿用同一个输入框、附件列表和发送按钮。 */
+  #inputArea .tool-btn, #inputArea .primary {
+    transition-property: background-color, border-color, color, box-shadow, transform;
+  }
+  .is-compact .footer-body {
+    flex-direction: row;
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .is-compact .input-row { flex: 1 1 0; min-width: 0; align-items: center; gap: 6px; }
+  .is-compact .input-wrapper {
+    flex-direction: row;
+    align-items: center;
+    padding: 0 6px;
+    gap: 4px;
+    border-radius: 6px;
+  }
+  .is-compact #q {
+    align-self: stretch;
+    min-width: 0;
+    height: auto;
+    padding: 0;
+    line-height: 22px;
+    resize: none;
+  }
+  .is-compact .input-toolbar { display: contents; }
+  .is-compact #pickFile, .is-compact #pickImage, .is-compact #expandInputBtn,
+  .is-compact .section-toggle span, .is-compact #collect, .is-compact .key-hint,
+  .is-compact .status-bar > :not(#status), .is-compact .status-bar:has(#status:empty),
+  .is-compact #fileHint:empty { display: none; }
+  .is-compact .chips { flex-wrap: nowrap; overflow: auto; max-width: 30%; padding: 0; }
+  .is-compact .chip { flex: none; }
+  .is-compact .section-toggle { height: 20px; padding: 0 5px; background: transparent; }
+  .is-compact .action-btns { gap: 4px; }
+  .is-compact #go, .is-compact #compactInputBtn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    white-space: nowrap;
+    box-shadow: none;
+  }
+  .is-compact .status-bar, .is-compact #fileHint { min-width: 0; max-width: 24%; padding: 0; }
+  .is-compact #status, .is-compact #fileHint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* ------------------- 对比裁判模型样式 ------------------- */
   .judge-box {
@@ -1691,13 +1750,14 @@
   <main id="cols" class="mode-grid"></main>
 
   <footer id="inputArea">
-    <div class="footer-resizer" id="footerResizer" title="上下拖拽调整输入框高度，双击恢复默认大小" role="separator" aria-label="调整输入区高度" aria-orientation="horizontal" aria-valuemin="38" aria-valuemax="500" aria-valuenow="38" tabindex="0">
+    <div class="footer-resizer" id="footerResizer" title="上下拖动调整输入区高度，双击恢复默认高度" role="separator" aria-label="调整输入区高度" aria-controls="footerBody" aria-orientation="horizontal" aria-valuemin="0" tabindex="0">
       <div class="footer-resizer-handle"></div>
     </div>
+    <div class="footer-body" id="footerBody">
     <div class="input-row">
       <div class="input-wrapper">
         <div class="chips" id="chips"></div>
-        <textarea id="q" placeholder="输入问题，按 Enter 键向选中的模型同时提问…" rows="2"></textarea>
+        <textarea id="q" aria-label="统一提问" placeholder="输入问题，按 Enter 键向选中的模型同时提问…" rows="2"></textarea>
         <div class="input-toolbar">
           <button class="tool-btn" id="pickFile" title="添加附件或文档">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
@@ -1713,7 +1773,7 @@
             <svg class="icon-collapse" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" style="display:none;"><path d="M4 14h6v6m-6-6l7 7m7-17l-7 7m7-7v6h-6"/></svg>
             <span>展开</span>
           </button>
-          <button type="button" class="tool-btn section-toggle" aria-controls="inputArea" aria-expanded="true">隐藏输入区</button>
+          <button type="button" class="tool-btn section-toggle" aria-label="隐藏输入区" title="隐藏输入区" aria-controls="inputArea" aria-expanded="true"><span>隐藏输入区</span></button>
         </div>
         <input type="file" id="fileInput" multiple hidden>
         <input type="file" id="imageInput" accept="image/*" multiple hidden>
@@ -1727,6 +1787,7 @@
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
           <span>收集对比</span>
         </button>
+        <button type="button" id="compactInputBtn" class="tool-btn">精简模式</button>
       </div>
     </div>
     <div class="status-bar">
@@ -1750,6 +1811,7 @@
 
       <span class="status-divider"></span>
       <span id="status" role="status" aria-live="polite"></span>
+    </div>
     </div>
   </footer>
   <button type="button" class="restore-tab section-toggle points-up" aria-controls="inputArea" aria-expanded="false" hidden>显示输入区</button>
