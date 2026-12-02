@@ -781,6 +781,30 @@
           '[class*="attachment"], [class*="file"], [class*="imgItem"], [class*="upload"], img[src^="blob:"], img[src^="data:"]'
         ),
     },
+    {
+      id: 'muse',
+      name: 'Muse',
+      url: 'https://muse.ai/',
+      host: /(^|\.)muse\.ai$/,
+      externalTabPattern: 'https://*.muse.ai/*',
+      manualOnly: true,
+    },
+    {
+      id: 'v2ex',
+      name: 'V2EX',
+      url: 'https://www.v2ex.com/',
+      host: /^(?:(?:www|edge)\.)?v2ex\.com$/,
+      externalTabPattern: 'https://*.v2ex.com/*',
+      manualOnly: true,
+    },
+    {
+      id: 'nodeseek',
+      name: 'NodeSeek',
+      url: 'https://www.nodeseek.com/',
+      host: /^(?:www\.)?nodeseek\.com$/,
+      externalTabPattern: 'https://*.nodeseek.com/*',
+      manualOnly: true,
+    },
   ];
 
   const bySite = (hostname) => ADAPTERS.find((a) => a.host.test(hostname)) || null;

@@ -21,6 +21,10 @@ function logDiagnostic(event, details = {}) {
 logDiagnostic('工作台脚本已加载');
 
 const STORE_KEY = 'askmany:enabled';
+const STORE_VISIBLE_KEY = 'askmany:visible_models';
+const STORE_FORUMS_ADDED = 'askmany:forums_added';
+const STORE_MODE_KEY = 'askmany:workspace_mode';
+const STORE_SINGLE_KEY = 'askmany:single_model';
 const STORE_GEMINI_URL_KEY = 'askmany:gemini_url';
 const STORE_ORDER_KEY = 'askmany:order';
 const STORE_LAYOUT_KEY = 'askmany:layout';
@@ -39,6 +43,9 @@ const state = {
   geminiUrl: null,
   geminiReloadPending: false,
   enabled: new Set(),
+  visibleModels: new Set(),
+  mode: 'multi',
+  singleId: null,
   order: [], // siteId[] 自定义排序数组
   frames: new Map(), // siteId -> {tabId, frameId}
   busy: false,
@@ -210,7 +217,7 @@ function renderChips() {
 
   // 有附件时提示哪些模型不支持，避免用户以为发过去了
   const unsupported = state.order
-    .filter((id) => state.enabled.has(id))
+    .filter((id) => state.enabled.has(id) && !A.byId(id)?.manualOnly)
     .map((id) => A.byId(id))
     .filter((s) => s && !s.supportsFiles)
     .map((s) => s.name);
@@ -244,6 +251,11 @@ function watchFrameLoad(siteId) {
 
 // content script 启动时会发 frame-ready；面板据此知道每个站点落在哪个 frameId。
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg?.type === 'exit-page-focus' && state.maximized && msg.siteId === state.maximized &&
+      sender.tab?.id === state.tabId && sender.frameId === state.frames.get(msg.siteId)?.frameId) {
+    toggleMaximize(state.maximized);
+    return false;
+  }
   if (msg?.type === 'site-send-progress') {
     const run = state.currentRun;
     const frame = state.frames.get(msg.siteId);
@@ -282,6 +294,7 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   }
   if (msg?.type === 'frame-ready' && sender.tab?.id === state.tabId &&
       sender.frameId > 0 && msg.inFrame === true && A.byId(msg.siteId)) {
+    if (A.byId(msg.siteId).manualOnly) return false;
     state.frames.set(msg.siteId, { tabId: sender.tab.id, frameId: sender.frameId });
     finishFrameLoad(msg.siteId, true);
     if (msg.siteId === 'gemini' && state.geminiReloadPending) {
@@ -457,7 +470,7 @@ function syncColResizers() {
   main.querySelectorAll('.col-resizer').forEach((r) => r.remove());
 
   // 2. 如果全屏聚焦单列，不显示 resizer
-  if (state.maximized) return;
+  if (state.maximized || state.mode === 'single') return;
 
   // 3. 获取当前启用的可见列（按 order 顺序）
   const visibleIds = state.order.filter((id) => state.enabled.has(id));
@@ -636,7 +649,13 @@ function paintDots() {
   for (const a of A.ADAPTERS) {
     const dot = document.getElementById(`dot-${a.id}`);
     if (!dot) continue;
-    const on = state.enabled.has(a.id);
+    const on = state.mode === 'single' ? state.singleId === a.id : state.enabled.has(a.id);
+    if (a.externalTabPattern) {
+      const open = document.getElementById(`open-tab-${a.id}`)?.dataset.open === 'true';
+      dot.className = 'model-dot external' + (open ? ' live' : '');
+      dot.title = open ? '独立标签页已打开' : '在独立标签页中使用';
+      continue;
+    }
     const ready = state.frames.has(a.id);
     dot.className = 'model-dot' + (on ? (ready ? ' live' : ' warn') : '');
     dot.title = !on ? '未启用' : ready ? '已就绪' : '加载中或被拦截';
@@ -656,18 +675,42 @@ const SITE_THEMES = {
   grok: { color: '#111827', badge: 'GROK' },
   perplexity: { color: '#22b8cf', badge: 'PPLX' },
   mimo: { color: '#ff6900', badge: 'MIMO' },
+  muse: { color: '#60a5fa', badge: 'MU' },
+  v2ex: { color: '#94a3b8', badge: 'V2' },
+  nodeseek: { color: '#34d399', badge: 'NS' },
 };
 
 let draggedId = null;
 
+function modelBadge(a) {
+  const theme = SITE_THEMES[a.id] || { color: '#64748b', badge: a.name.slice(0, 2).toUpperCase() };
+  return el('span', {
+    className: 'model-badge', textContent: theme.badge,
+    style: `background: ${theme.color}22; color: ${theme.color}; border: 1px solid ${theme.color}44;`,
+  });
+}
+
 function buildHeader() {
   const box = $('#sites');
   box.textContent = '';
+  const single = state.mode === 'single';
   for (const a of A.ADAPTERS) {
-    const item = el('div', { className: 'model-item', id: `item-${a.id}` });
+    if (!state.visibleModels.has(a.id)) continue;
+    const item = el(single ? 'button' : 'div', { className: 'model-item', id: `item-${a.id}` });
     item.draggable = true;
-
+    bindModelDrag(item, a.id);
     const handle = el('span', { className: 'drag-handle', textContent: '⋮⋮', title: '按住拖拽排序' });
+    handle.setAttribute('aria-hidden', 'true');
+    item.append(handle);
+    box.append(item);
+
+    if (single) {
+      item.type = 'button';
+      item.append(modelBadge(a), el('span', { className: 'model-name', textContent: a.name }),
+        el('span', { className: 'model-dot', id: `dot-${a.id}` }));
+      item.onclick = () => switchSinglePage(a.id);
+      continue;
+    }
 
     const cb = el('input', { type: 'checkbox', id: `chk-${a.id}` });
     cb.checked = state.enabled.has(a.id);
@@ -690,12 +733,7 @@ function buildHeader() {
       populateJudgeSelect();
     };
 
-    const theme = SITE_THEMES[a.id] || { color: '#64748b', badge: a.name.slice(0, 2).toUpperCase() };
-    const badge = el('span', {
-      className: 'model-badge',
-      textContent: theme.badge,
-      style: `background: ${theme.color}22; color: ${theme.color}; border: 1px solid ${theme.color}44;`,
-    });
+    const badge = modelBadge(a);
 
     const isJudge = state.judgeId === a.id;
     if (isJudge) item.classList.add('is-judge');
@@ -722,77 +760,71 @@ function buildHeader() {
     const lab = el('label', { htmlFor: `chk-${a.id}`, className: 'model-name', textContent: a.name });
     const dot = el('span', { className: 'model-dot', id: `dot-${a.id}` });
 
-    item.addEventListener('dragstart', (e) => {
-      draggedId = a.id;
-      item.classList.add('dragging');
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', a.id);
-    });
-
-    item.addEventListener('dragend', () => {
-      item.classList.remove('dragging');
-      draggedId = null;
-      document.querySelectorAll('.model-item').forEach((el) => el.classList.remove('drag-over'));
-    });
-
-    item.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      if (draggedId && draggedId !== a.id) {
-        item.classList.add('drag-over');
-      }
-    });
-
-    item.addEventListener('dragleave', () => {
-      item.classList.remove('drag-over');
-    });
-
-    item.addEventListener('drop', async (e) => {
-      e.preventDefault();
-      item.classList.remove('drag-over');
-      if (!draggedId || draggedId === a.id) return;
-
-      const fromIdx = state.order.indexOf(draggedId);
-      const toIdx = state.order.indexOf(a.id);
-      if (fromIdx === -1 || toIdx === -1) return;
-
-      state.order.splice(fromIdx, 1);
-      state.order.splice(toIdx, 0, draggedId);
-
-      await saveOrder();
-      applyOrder();
-    });
-
-    item.append(handle, cb, badge, lab, judgeCrownBtn, dot);
-    box.append(item);
+    item.append(cb, badge, lab);
+    if (a.manualOnly) item.append(el('small', { textContent: '手动', title: '在网站中直接操作' }));
+    else item.append(judgeCrownBtn);
+    item.append(dot);
   }
+}
+
+function bindModelDrag(item, siteId) {
+  item.addEventListener('dragstart', (event) => {
+    draggedId = siteId;
+    item.classList.add('dragging');
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-askmany-model', siteId);
+  });
+  item.addEventListener('dragend', () => {
+    draggedId = null;
+    item.classList.remove('dragging');
+    $('#sites').querySelectorAll('.drag-over').forEach(row => row.classList.remove('drag-over'));
+  });
+  item.addEventListener('dragover', (event) => {
+    if (!draggedId || draggedId === siteId) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    item.classList.add('drag-over');
+  });
+  item.addEventListener('dragleave', (event) => {
+    if (!item.contains(event.relatedTarget)) item.classList.remove('drag-over');
+  });
+  item.addEventListener('drop', async (event) => {
+    if (!draggedId || draggedId === siteId) return;
+    event.preventDefault();
+    item.classList.remove('drag-over');
+    await reorderModels(draggedId, siteId);
+  });
+}
+
+async function reorderModels(id, target) {
+  if (id === target || !state.visibleModels.has(id) || !state.visibleModels.has(target)) return;
+  const from = state.order.indexOf(id);
+  const to = state.order.indexOf(target);
+  state.order.splice(from, 1);
+  state.order.splice(to, 0, id);
+  applyOrder();
+  updateWorkspaceChrome();
+  await saveOrder();
 }
 
 function buildCols() {
   const main = $('#cols');
+  const single = state.mode === 'single';
+  if (state.maximized && !single && !state.enabled.has(state.maximized)) state.maximized = null;
 
   // 已存在的列只切换显示/隐藏（打开/关闭），严禁重建或从 DOM 中移除，以保护 iframe 实例不被刷新
   for (const a of A.ADAPTERS) {
-    const existing = document.getElementById(`col-${a.id}`);
-    const on = state.enabled.has(a.id);
-    if (on) {
-      if (!existing) {
-        main.append(makeCol(a));
-      } else {
-        existing.classList.remove('col-closed');
-        existing.style.display = '';
-      }
-    } else if (existing) {
-      existing.classList.add('col-closed');
-      existing.style.display = 'none';
-      if (state.maximized === a.id) {
-        toggleMaximize(a.id);
-      }
-      if (state.judgeId === a.id) {
-        setJudge(null);
-      }
+    const selected = single ? state.singleId === a.id : state.enabled.has(a.id);
+    let col = document.getElementById(`col-${a.id}`);
+    if (!col && selected) {
+      col = makeCol(a);
+      main.append(col);
     }
+    if (!col) continue;
+    col.classList.toggle('col-closed', !selected || Boolean(state.maximized && state.maximized !== a.id));
+    col.classList.toggle('collapsed', !single && !state.maximized && state.collapsed.has(a.id));
   }
+  updateWorkspaceChrome();
   paintDots();
   applyOrder();
   updateCount();
@@ -805,7 +837,7 @@ function buildCols() {
 function updateCount() {
   const countEl = $('#enabledCount');
   if (countEl) {
-    countEl.textContent = `已选 ${state.enabled.size} / ${A.ADAPTERS.length} 个模型`;
+    countEl.textContent = `已选 ${state.enabled.size} / ${state.visibleModels.size} 个模型`;
   }
 }
 
@@ -915,7 +947,7 @@ function populateJudgeSelect() {
   const current = state.judgeId;
   sel.innerHTML = '<option value="">(不设裁判，全员作答)</option>';
 
-  const enabledList = state.order.filter((id) => state.enabled.has(id));
+  const enabledList = state.order.filter((id) => state.enabled.has(id) && !A.byId(id)?.manualOnly);
   enabledList.forEach((id) => {
     const a = A.byId(id);
     if (a) {
@@ -1079,38 +1111,18 @@ function renderCompareDialog(question, entries, prompt, judgeId, { duel = false 
   updateDlgJudgeButton();
 }
 
+let focusReturnTarget = null;
 function toggleMaximize(id) {
-  const col = document.getElementById(`col-${id}`);
-  const btn = document.getElementById(`btn-max-${id}`);
-  if (state.maximized === id) {
-    state.maximized = null;
-    col?.classList.remove('maximized');
-    if (btn) {
-      btn.textContent = '⛶';
-      btn.title = '全屏聚焦';
-    }
-  } else {
-    if (state.maximized) {
-      const prevCol = document.getElementById(`col-${state.maximized}`);
-      const prevBtn = document.getElementById(`btn-max-${state.maximized}`);
-      prevCol?.classList.remove('maximized');
-      if (prevBtn) {
-        prevBtn.textContent = '⛶';
-        prevBtn.title = '全屏聚焦';
-      }
-    }
-    if (state.collapsed.has(id)) {
-      state.collapsed.delete(id);
-      col?.classList.remove('collapsed');
-    }
-    state.maximized = id;
-    col?.classList.add('maximized');
-    if (btn) {
-      btn.textContent = '↙';
-      btn.title = '还原视图';
-    }
+  if (!id) return;
+  const entering = !state.maximized;
+  if (entering) focusReturnTarget = document.activeElement;
+  state.maximized = state.maximized === id ? null : id;
+  buildCols();
+  if (entering) $('#switchTrigger').focus({ preventScroll: true });
+  if (!state.maximized) {
+    if (focusReturnTarget?.isConnected) focusReturnTarget.focus({ preventScroll: true });
+    focusReturnTarget = null;
   }
-  syncColResizers();
 }
 
 function toggleCollapse(id) {
@@ -1130,6 +1142,7 @@ function toggleCollapse(id) {
 }
 
 function toggleSidebar(forceState) {
+  if (state.mode === 'single' || state.maximized) return;
   const willCollapse = typeof forceState === 'boolean' ? forceState : !state.sidebarCollapsed;
   state.sidebarCollapsed = willCollapse;
 
@@ -1196,7 +1209,7 @@ function setLayoutMode(mode) {
 }
 
 async function setEnabledModels(newSet) {
-  state.enabled = new Set(newSet);
+  state.enabled = new Set([...newSet].filter(id => state.visibleModels.has(id)));
   if (state.judgeId && !state.enabled.has(state.judgeId)) {
     setJudge(null);
   }
@@ -1232,7 +1245,6 @@ function applyPreset(presetIds) {
 function makeCol(a) {
   const isJudge = state.judgeId === a.id;
   const col = el('div', { className: 'col' + (isJudge ? ' is-judge' : ''), id: `col-${a.id}` });
-  if (state.maximized === a.id) col.classList.add('maximized');
   if (state.collapsed.has(a.id)) col.classList.add('collapsed');
 
   const h = el('h2');
@@ -1249,7 +1261,7 @@ function makeCol(a) {
     textContent: '👑 裁判',
     style: isJudge ? 'display: inline-flex;' : 'display: none;',
   });
-  const metaSpan = el('span', { className: 'meta', id: `meta-${a.id}` });
+  const metaSpan = el('span', { className: 'meta', id: `meta-${a.id}`, textContent: a.manualOnly ? '手动使用' : '' });
 
   const actions = el('div', { className: 'col-actions' });
   const leftBtn = el('button', {
@@ -1279,8 +1291,8 @@ function makeCol(a) {
   const maxBtn = el('button', {
     className: 'col-btn',
     id: `btn-max-${a.id}`,
-    title: state.maximized === a.id ? '还原视图' : '全屏聚焦',
-    textContent: state.maximized === a.id ? '↙' : '⛶',
+    title: '页内全屏，保留浏览器工具栏',
+    textContent: '⛶',
   });
   maxBtn.onclick = (e) => { e.stopPropagation(); toggleMaximize(a.id); };
 
@@ -1297,7 +1309,10 @@ function makeCol(a) {
     title: `刷新 ${a.name} 页面`,
   });
   reloadBtn.setAttribute('aria-label', reloadBtn.title);
-  actions.append(leftBtn, rightBtn, reloadBtn, judgeBtn, maxBtn, colBtn);
+  actions.append(leftBtn, rightBtn);
+  if (!a.externalTabPattern) actions.append(reloadBtn);
+  if (!a.manualOnly) actions.append(judgeBtn);
+  actions.append(maxBtn, colBtn);
   if (a.accountChooserUrl) {
     const accountBtn = el('button', {
       className: 'col-btn account-btn', title: '在新页签切换账号并同步回此窗口',
@@ -1327,6 +1342,11 @@ function makeCol(a) {
       toggleCollapse(a.id);
     }
   };
+
+  if (a.externalTabPattern) {
+    col.append(h, makeExternalTabView(a));
+    return col;
+  }
 
   const participationBar = el('div', {
     className: 'judge-participation-bar',
@@ -1432,13 +1452,14 @@ let lastQuestion = '';
 let activeSynthesisToken = 0;
 
 async function ask() {
+  if (state.mode === 'single' || state.maximized) return;
   const draftValue = $('#q').value;
   const text = draftValue.replace(/\r\n/g, '\n').trim();
   const files = [...state.attachments];
   // 只有附件没有文字也允许发（发图问"这是什么"是常见用法）
   if ((!text && !files.length) || state.busy) return;
-  const targets = state.order.filter((id) => state.enabled.has(id));
-  if (!targets.length) { $('#status').textContent = '先勾选至少一个模型'; return; }
+  const targets = state.order.filter((id) => state.enabled.has(id) && !A.byId(id)?.manualOnly);
+  if (!targets.length) { $('#status').textContent = '请勾选至少一个支持统一提问的模型'; return; }
 
   // 每次发送都冻结本轮参与规则；之后切换开关只影响下一轮。
   activeSynthesisToken++;
@@ -2182,7 +2203,7 @@ async function triggerAutoSynthesis(run, token) {
 
 // --------------------------------------------------------------------- 收集对比
 async function collect() {
-  if (state.busy) return;
+  if (state.busy || state.mode === 'single' || state.maximized) return;
 
   let run = state.currentRun;
   if (!run) {
@@ -2192,7 +2213,7 @@ async function collect() {
       judgeAnswersQuestion && state.judgeIncludedInComparison
     );
     const waitIds = state.order.filter(
-      (id) => state.enabled.has(id) && state.frames.has(id) &&
+      (id) => state.enabled.has(id) && state.frames.has(id) && !A.byId(id)?.manualOnly &&
         (id !== judgeId || judgeAnswersQuestion)
     );
     run = {
@@ -2299,7 +2320,7 @@ async function collect() {
     state.judgePrompt = prompt;
     state.judgePromptJudgeId = judgeId;
     renderCompareDialog(run.question || lastQuestion, entries, prompt, judgeId, { duel });
-    $('#dlg').showModal();
+    if (state.mode === 'multi' && !state.maximized) $('#dlg').showModal();
     $('#status').textContent = duel
       ? `已收集 ${entries[0].name} 的回答，已生成 1v1 切磋提示词`
       : entries.length === 1
@@ -2529,6 +2550,10 @@ function initFooterResize(saved) {
   const saved = await chrome.storage.local.get([
     STORE_GEMINI_URL_KEY,
     STORE_KEY,
+    STORE_VISIBLE_KEY,
+    STORE_FORUMS_ADDED,
+    STORE_MODE_KEY,
+    STORE_SINGLE_KEY,
     STORE_ORDER_KEY,
     STORE_LAYOUT_KEY,
     STORE_JUDGE_KEY,
@@ -2544,9 +2569,6 @@ function initFooterResize(saved) {
   ]);
   const ids = saved[STORE_KEY];
   state.geminiUrl = saved[STORE_GEMINI_URL_KEY] || null;
-  state.enabled = new Set(
-    Array.isArray(ids) && ids.length ? ids : ['chatgpt', 'deepseek']
-  );
 
   const savedRatios = saved[STORE_COL_RATIOS_KEY];
   if (savedRatios && typeof savedRatios === 'object') {
@@ -2563,10 +2585,22 @@ function initFooterResize(saved) {
   } else {
     state.order = [...allIds];
   }
+  const savedVisible = saved[STORE_VISIBLE_KEY];
+  state.visibleModels = new Set(state.order.filter(id => !Array.isArray(savedVisible) || savedVisible.includes(id)));
+  if (!saved[STORE_FORUMS_ADDED]) {
+    state.visibleModels.add('v2ex');
+    state.visibleModels.add('nodeseek');
+    await chrome.storage.local.set({ [STORE_FORUMS_ADDED]: true, [STORE_VISIBLE_KEY]: [...state.visibleModels] });
+  }
+  state.enabled = new Set((Array.isArray(ids) ? ids : ['chatgpt', 'deepseek']).filter(id => state.visibleModels.has(id)));
+  state.mode = saved[STORE_MODE_KEY] === 'single' ? 'single' : 'multi';
+  state.singleId = state.visibleModels.has(saved[STORE_SINGLE_KEY]) ? saved[STORE_SINGLE_KEY] :
+    state.order.find(id => state.enabled.has(id)) || state.order.find(id => state.visibleModels.has(id)) || null;
+  state.sidebarCollapsed = saved[STORE_SIDEBAR_COLLAPSED_KEY] === true;
 
   // 恢复裁判模型与自动派发设置
   const savedJudge = saved[STORE_JUDGE_KEY];
-  if (savedJudge && state.enabled.has(savedJudge)) {
+  if (savedJudge && state.enabled.has(savedJudge) && !A.byId(savedJudge)?.manualOnly) {
     state.judgeId = savedJudge;
   } else {
     state.judgeId = null;
@@ -2615,7 +2649,7 @@ function initFooterResize(saved) {
 
   // 在横向画廊模式下，鼠标滚轮竖向滚动自动映射为横向滚动
   $('#cols')?.addEventListener('wheel', (e) => {
-    if (state.layout === 'scroll' && e.deltaY && !e.shiftKey) {
+    if (state.mode === 'multi' && !state.maximized && state.layout === 'scroll' && e.deltaY && !e.shiftKey) {
       e.preventDefault();
       $('#cols').scrollLeft += e.deltaY;
     }
@@ -2639,9 +2673,9 @@ function initFooterResize(saved) {
   $('#presetDomestic')?.addEventListener('click', () => applyPreset(PRESET_DOMESTIC));
   $('#presetGlobal')?.addEventListener('click', () => applyPreset(PRESET_GLOBAL));
 
+  bindWorkspace();
   buildHeader();
   buildCols();
-  applyOrder();
   setJudge(state.judgeId);
   populateJudgeSelect();
 

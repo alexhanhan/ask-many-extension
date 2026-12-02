@@ -77,6 +77,12 @@
   }
   if (!isDirectChildFrame) return;
 
+  window.addEventListener?.('keydown', (event) => {
+    if (event.key === 'Escape' && event.isTrusted && !event.isComposing && !event.defaultPrevented) {
+      chrome.runtime.sendMessage({ type: 'exit-page-focus', siteId: site.id }).catch(() => {});
+    }
+  });
+
   if (site.accountEntry) {
     document.addEventListener('click', (event) => {
       if (!event.isTrusted || event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
@@ -117,6 +123,11 @@
     if (msg.type === 'reload-frame') {
       respond({ ok: true });
       setTimeout(() => location.reload(), 0);
+      return false;
+    }
+
+    if (site.manualOnly) {
+      respond({ ok: false, error: '请在模型网页中手动操作' });
       return false;
     }
 

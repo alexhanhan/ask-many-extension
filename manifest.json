@@ -12,7 +12,6 @@
   "permissions": [
     "declarativeNetRequestWithHostAccess",
     "storage",
-    "scripting",
     "tabs"
   ],
   "host_permissions": [
