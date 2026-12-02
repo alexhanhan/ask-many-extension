@@ -187,6 +187,71 @@
     };
   }
 
+  function setupNodeseekTheme(doc, win) {
+    const STORAGE_KEY = 'askmany:nodeseek:colorscheme';
+    const readCookie = (name) => {
+      try {
+        const prefix = `${name}=`;
+        const hit = (doc.cookie || '')
+          .split(';')
+          .map((s) => s.trim())
+          .find((s) => s.startsWith(prefix));
+        return hit ? hit.slice(prefix.length) : null;
+      } catch {
+        return null;
+      }
+    };
+    const writeThemeCookie = (theme) => {
+      try {
+        const expires = new Date(Date.now() + 1825 * 24 * 60 * 60 * 1000).toUTCString();
+        doc.cookie = `colorscheme=${theme}; expires=${expires}; path=/; SameSite=None; Secure`;
+      } catch {}
+    };
+    const applyTheme = (theme) => {
+      if (theme !== 'light' && theme !== 'dark') return;
+      const other = theme === 'dark' ? 'light' : 'dark';
+      doc.body?.classList.remove(`${other}-layout`);
+      doc.body?.classList.add(`${theme}-layout`);
+      const iconUse = doc.querySelector('.color-theme-switcher use');
+      if (iconUse) iconUse.setAttribute('href', theme === 'dark' ? '#moon' : '#sun-one');
+      try { win.localStorage?.setItem(STORAGE_KEY, theme); } catch {}
+      writeThemeCookie(theme);
+    };
+
+    let saved = null;
+    try { saved = win.localStorage?.getItem(STORAGE_KEY); } catch {}
+    let userClicked = false;
+    if (saved === 'light' || saved === 'dark') {
+      applyTheme(saved);
+      // 站内脚本读取配置异步完成后若回退为 light，再同步一次已保存的主题
+      setTimeout(() => {
+        if (!userClicked) applyTheme(saved);
+      }, 300);
+    } else if (!readCookie('colorscheme') && doc.body) {
+      // 跨域 iframe 中站点写 SameSite=Lax cookie 会被拦截，提前写入 SameSite=None 以便原脚本读取
+      writeThemeCookie(doc.body.classList.contains('dark-layout') ? 'dark' : 'light');
+    }
+
+    let pendingTimer = null;
+    doc.addEventListener('click', (event) => {
+      const btn = event.target?.closest?.('.color-theme-switcher');
+      if (!btn || !doc.body) return;
+      userClicked = true;
+      const wasDark = doc.body.classList.contains('dark-layout');
+      clearTimeout(pendingTimer);
+      pendingTimer = setTimeout(() => {
+        const isDark = doc.body.classList.contains('dark-layout');
+        if (isDark === wasDark) {
+          applyTheme(wasDark ? 'light' : 'dark');
+        } else {
+          const current = isDark ? 'dark' : 'light';
+          try { win.localStorage?.setItem(STORAGE_KEY, current); } catch {}
+          writeThemeCookie(current);
+        }
+      }, 60);
+    }, true);
+  }
+
   const ADAPTERS = [
     {
       id: 'chatgpt',
@@ -786,24 +851,22 @@
       name: 'Muse',
       url: 'https://muse.ai/',
       host: /(^|\.)muse\.ai$/,
-      externalTabPattern: 'https://*.muse.ai/*',
       manualOnly: true,
     },
     {
       id: 'v2ex',
       name: 'V2EX',
       url: 'https://www.v2ex.com/',
-      host: /^(?:(?:www|edge)\.)?v2ex\.com$/,
-      externalTabPattern: 'https://*.v2ex.com/*',
+      host: /(^|\.)v2ex\.com$/,
       manualOnly: true,
     },
     {
       id: 'nodeseek',
       name: 'NodeSeek',
       url: 'https://www.nodeseek.com/',
-      host: /^(?:www\.)?nodeseek\.com$/,
-      externalTabPattern: 'https://*.nodeseek.com/*',
+      host: /(^|\.)nodeseek\.com$/,
       manualOnly: true,
+      onFrameReady: setupNodeseekTheme,
     },
   ];
 

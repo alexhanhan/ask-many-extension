@@ -77,6 +77,12 @@
   }
   if (!isDirectChildFrame) return;
 
+  try {
+    site.onFrameReady?.(document, window);
+  } catch (error) {
+    console.warn('[同问] 站点初始化钩子异常', site.id, error.message);
+  }
+
   window.addEventListener?.('keydown', (event) => {
     if (event.key === 'Escape' && event.isTrusted && !event.isComposing && !event.defaultPrevented) {
       chrome.runtime.sendMessage({ type: 'exit-page-focus', siteId: site.id }).catch(() => {});

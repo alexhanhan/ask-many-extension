@@ -31,7 +31,13 @@
     "https://www.perplexity.ai/*",
     "https://aistudio.xiaomimimo.com/*",
     "https://mimo.mi.com/*",
-    "https://*.xiaomimimo.com/*"
+    "https://*.xiaomimimo.com/*",
+    "https://muse.ai/*",
+    "https://*.muse.ai/*",
+    "https://v2ex.com/*",
+    "https://*.v2ex.com/*",
+    "https://nodeseek.com/*",
+    "https://*.nodeseek.com/*"
   ],
   "background": {
     "service_worker": "background.js",
@@ -63,7 +69,13 @@
         "https://www.perplexity.ai/*",
         "https://aistudio.xiaomimimo.com/*",
         "https://mimo.mi.com/*",
-        "https://*.xiaomimimo.com/*"
+        "https://*.xiaomimimo.com/*",
+        "https://muse.ai/*",
+        "https://*.muse.ai/*",
+        "https://v2ex.com/*",
+        "https://*.v2ex.com/*",
+        "https://nodeseek.com/*",
+        "https://*.nodeseek.com/*"
       ],
       "js": ["adapters.js", "content.js"],
       "all_frames": true,

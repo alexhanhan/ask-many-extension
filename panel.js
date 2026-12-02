@@ -236,9 +236,9 @@ function finishFrameLoad(siteId, connected) {
   if (!col) return;
   col.classList.toggle('blocked', !connected);
   const reloadButton = col.querySelector('.reload-btn');
-  reloadButton.disabled = false;
+  if (reloadButton) reloadButton.disabled = false;
   if (col.querySelector('.meta').textContent === '正在刷新…') {
-    setMeta(siteId, '');
+    setMeta(siteId, A.byId(siteId)?.manualOnly ? '手动使用' : '');
   }
 }
 
@@ -294,7 +294,6 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   }
   if (msg?.type === 'frame-ready' && sender.tab?.id === state.tabId &&
       sender.frameId > 0 && msg.inFrame === true && A.byId(msg.siteId)) {
-    if (A.byId(msg.siteId).manualOnly) return false;
     state.frames.set(msg.siteId, { tabId: sender.tab.id, frameId: sender.frameId });
     finishFrameLoad(msg.siteId, true);
     if (msg.siteId === 'gemini' && state.geminiReloadPending) {
@@ -2673,6 +2672,8 @@ function initFooterResize(saved) {
   $('#presetDomestic')?.addEventListener('click', () => applyPreset(PRESET_DOMESTIC));
   $('#presetGlobal')?.addEventListener('click', () => applyPreset(PRESET_GLOBAL));
 
+  await chrome.runtime.sendMessage({ type: 'ensure-framing' }).catch(() => {});
+
   bindWorkspace();
   buildHeader();
   buildCols();
@@ -2690,6 +2691,4 @@ function initFooterResize(saved) {
   initSectionVisibility('layoutBar', STORE_LAYOUT_BAR_HIDDEN_KEY, saved);
   initFooterResize(saved);
   initSectionVisibility('inputArea', STORE_INPUT_AREA_HIDDEN_KEY, saved);
-
-  await chrome.runtime.sendMessage({ type: 'ensure-framing' }).catch(() => {});
 })();

@@ -10,6 +10,7 @@
  */
 
 const RULE_ID = 8801;
+const SW_RULE_ID = 8802;
 const GEMINI_ACCOUNT_KEY = 'askmany:gemini_url';
 const ACCOUNT_SWITCH_PREFIX = 'askmany:account-switch:';
 const GEMINI_ACCOUNT_CHOOSER = 'https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fgemini.google.com%2Fapp';
@@ -21,6 +22,7 @@ const STRIP_HEADERS = [
   { header: 'content-security-policy-report-only', operation: 'remove' },
   { header: 'cross-origin-opener-policy', operation: 'remove' },
   { header: 'cross-origin-embedder-policy', operation: 'remove' },
+  { header: 'cross-origin-resource-policy', operation: 'remove' },
 ];
 
 const TARGET_DOMAINS = [
@@ -41,6 +43,9 @@ const TARGET_DOMAINS = [
   'aistudio.xiaomimimo.com',
   'mimo.mi.com',
   'xiaomimimo.com',
+  'muse.ai',
+  'v2ex.com',
+  'nodeseek.com',
 ];
 
 const panelUrl = () => chrome.runtime.getURL('panel.html');
@@ -110,7 +115,7 @@ async function finishGeminiAccountSwitch(sender) {
 
 async function enableFraming(tabId) {
   await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [RULE_ID],
+    removeRuleIds: [RULE_ID, SW_RULE_ID],
     addRules: [
       {
         id: RULE_ID,
@@ -122,12 +127,24 @@ async function enableFraming(tabId) {
           tabIds: [tabId], // 关键：只在面板标签页里放行
         },
       },
+      {
+        id: SW_RULE_ID,
+        priority: 1,
+        action: { type: 'modifyHeaders', responseHeaders: STRIP_HEADERS },
+        condition: {
+          requestDomains: ['nodeseek.com'],
+          initiatorDomains: ['nodeseek.com'],
+          resourceTypes: ['other', 'xmlhttprequest'],
+          // NodeSeek 注册了 sw.js，会把子框架导航转成 Service Worker 内部 fetch（tabId 为 -1）。
+          tabIds: [-1],
+        },
+      },
     ],
   });
 }
 
 async function disableFraming() {
-  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [RULE_ID] });
+  await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [RULE_ID, SW_RULE_ID] });
 }
 
 async function openPanel() {
