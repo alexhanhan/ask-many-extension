@@ -1399,11 +1399,11 @@ function makeCol(a) {
   });
   participationBar.append(askParticipation.label, compareParticipation.label);
 
-  // 跨域 iframe 需显式允许写入剪贴板，否则站点的回答/代码块复制会被浏览器拦截。
+  // 允许内嵌站点复制内容和请求麦克风；麦克风授权仍由浏览器询问用户。
   const frame = el('iframe', {
     src: a.accountChooserUrl && state.geminiUrl ? state.geminiUrl : a.url,
     id: `if-${a.id}`,
-    allow: 'clipboard-write',
+    allow: "clipboard-write; microphone 'src'",
   });
 
   const fb = el('div', { className: 'fallback' });
