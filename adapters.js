@@ -1493,11 +1493,12 @@
   const STABLE_ROUNDS = 3; // 连续 3s 无变化，减少流式输出期间的 DOM 读取
   const MAX_WAIT_MS = 180000;
 
-  async function waitForStableAnswer(site, doc, onTick, maxWait) {
+  async function waitForStableAnswer(site, doc, onTick, maxWait, assertActive) {
     const deadline = Date.now() + (maxWait ?? MAX_WAIT_MS);
     let prev = null;
     let stable = 0;
     while (Date.now() < deadline) {
+      assertActive?.();
       const cur = latestAnswer(site, doc);
       if (cur && cur === prev) {
         if (++stable >= STABLE_ROUNDS) return cur;
@@ -1508,6 +1509,7 @@
       if (onTick) onTick(cur ? cur.length : 0);
       await sleep(POLL_MS);
     }
+    assertActive?.();
     return prev; // 超时也交出当前内容，好过完全没有
   }
 

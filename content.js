@@ -16,6 +16,7 @@
   const instanceToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   let prepareSequence = 0;
   let preparationId = null;
+  let multiWorkGeneration = 0;
 
   const answerSignature = (text) => {
     if (!text) return '';
@@ -30,6 +31,7 @@
   async function waitForFreshStableAnswer(
     baselineSignature,
     baselineAnswerCount,
+    assertActive,
     maxWait = A.MAX_WAIT_MS
   ) {
     const deadline = Date.now() + maxWait;
@@ -39,6 +41,7 @@
     let stableRounds = 0;
 
     while (Date.now() < deadline) {
+      assertActive();
       const snapshot = A.answerSnapshot(site, document);
       const text = snapshot.text || '';
       const signature = answerSignature(text);
@@ -63,6 +66,7 @@
       await A.sleep(A.POLL_MS);
     }
 
+    assertActive();
     return started ? previousText : null;
   }
 
@@ -114,9 +118,17 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || msg.siteId !== site.id) return false;
+    // 记录最新的模式代数，避免切回多问后，迟到的旧消息又开始扫描。
+    const requestGeneration = Number.isInteger(msg.multiWorkGeneration)
+      ? msg.multiWorkGeneration : multiWorkGeneration;
+    multiWorkGeneration = Math.max(multiWorkGeneration, requestGeneration);
+    const cancelled = () => requestGeneration < multiWorkGeneration;
+    const assertActive = () => {
+      if (cancelled()) throw new Error('已切换到单问模式');
+    };
     const respond = (result) => {
       const reply = { ...result, diagnosticVersion };
-      if (msg.diagnostics === true) {
+      if (msg.diagnostics === true && !cancelled()) {
         try {
           reply.diagnostics = A.answerDiagnostics?.(site, document) ?? null;
         } catch (error) {
@@ -125,6 +137,15 @@
       }
       sendResponse(reply);
     };
+
+    if (cancelled()) {
+      respond({ ok: false, error: '已切换到单问模式' });
+      return false;
+    }
+    if (msg.type === 'cancel-multi-work') {
+      respond({ ok: true });
+      return false;
+    }
 
     if (msg.type === 'reload-frame') {
       respond({ ok: true });
@@ -190,6 +211,7 @@
           }
         }
 
+        assertActive();
         /*
          * 附件注入后才填文字：站点收下图片时会重建输入框（ChatGPT 贴图、
          * Claude 的 ProseMirror 都会），顺序反了刚填的文字会被这次重建吞掉，
@@ -199,6 +221,7 @@
         const filled = await A.fillInputVerified(sendSite, window, document, msg.text, 4, {
           readyEarly: !files.length,
         });
+        assertActive();
         const fillMs = Date.now() - fillStartedAt;
         if (!filled.ok) {
           return { ok: false, error: filled.error || '文字未能填入', siteId: site.id };
@@ -225,6 +248,7 @@
             ? A.waitForUploads(sendSite, document, baseline, attached, msg.uploadMs)
             : Promise.resolve(true),
         ]);
+        assertActive();
 
         // 上传没等到确认也放行：可能只是选择器认不出缩略图，不代表真的失败。
         if (attached && !uploaded && !fileError) fileError = '未能确认附件上传完成';
@@ -317,9 +341,10 @@
         ? waitForFreshStableAnswer(
             msg.baselineSignature,
             msg.baselineAnswerCount,
+            assertActive,
             msg.maxWait
           )
-        : A.waitForStableAnswer(site, document, null, msg.maxWait);
+        : A.waitForStableAnswer(site, document, null, msg.maxWait, assertActive);
       answerPromise
         .then((text) =>
           respond({

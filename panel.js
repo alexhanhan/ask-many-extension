@@ -310,6 +310,10 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
 });
 
 function send(siteId, payload, timeoutMs = 200000) {
+  const multiCommand = ['prepare', 'fire', 'peek', 'collect'].includes(payload.type);
+  if (multiCommand && state.mode === 'single' && !payload.diagnostics) {
+    return Promise.resolve({ ok: false, error: '已切换到单问模式' });
+  }
   const f = state.frames.get(siteId);
   const startedAt = Date.now();
   const traced = ['prepare', 'fire', 'collect'].includes(payload.type);
@@ -334,10 +338,14 @@ function send(siteId, payload, timeoutMs = 200000) {
     immediate: Boolean(payload.immediate),
   });
   if (!f) return Promise.resolve(report({ ok: false, error: 'frame 未就绪' }));
+  const message = { ...payload, siteId };
+  if (multiCommand || payload.type === 'cancel-multi-work') {
+    message.multiWorkGeneration = multiWorkGeneration;
+  }
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve({ ok: false, error: '超时' }), timeoutMs);
     chrome.runtime.sendMessage(
-      { type: 'relay', tabId: f.tabId, frameId: f.frameId, payload: { ...payload, siteId } },
+      { type: 'relay', tabId: f.tabId, frameId: f.frameId, payload: message },
       (res) => {
         clearTimeout(timer);
         resolve(res ?? { ok: false, error: chrome.runtime.lastError?.message ?? '无响应' });
@@ -1449,6 +1457,31 @@ const setMeta = (siteId, text) => {
 // --------------------------------------------------------------------- 动作
 let lastQuestion = '';
 let activeSynthesisToken = 0;
+let multiWorkGeneration = 0;
+
+function stopMultiWork() {
+  activeSynthesisToken++;
+  multiWorkGeneration++;
+  const hadWork = state.currentRun || state.lockedSites.size || state.busy;
+  state.currentRun = null;
+  lastQuestion = '';
+  state.judgePrompt = '';
+  state.judgePromptJudgeId = null;
+  state.busy = false;
+  $('#go').disabled = false;
+  $('#goLabel').textContent = '发送';
+  $('#collect').disabled = false;
+  if (hadWork) $('#status').textContent = '已切换到单问，结束上一轮多问任务';
+  updateDlgJudgeButton();
+
+  for (const id of state.lockedSites) {
+    document.getElementById(`col-${id}`)?.classList.remove('judge-analyzing');
+  }
+  state.lockedSites.clear();
+  for (const id of state.frames.keys()) {
+    if (!A.byId(id)?.manualOnly) send(id, { type: 'cancel-multi-work' }, 1500);
+  }
+}
 
 async function ask() {
   if (state.mode === 'single' || state.maximized) return;
@@ -1644,9 +1677,11 @@ async function ask() {
   );
 
   if (state.currentRun !== run) {
-    state.busy = false;
-    $('#go').disabled = false;
-    if ($('#goLabel')) $('#goLabel').textContent = '发送';
+    if (!state.currentRun) {
+      state.busy = false;
+      $('#go').disabled = false;
+      if ($('#goLabel')) $('#goLabel').textContent = '发送';
+    }
     return;
   }
 
@@ -1703,6 +1738,7 @@ async function ask() {
 
 // --------------------------------------------------------------------- 裁判派发与监控
 async function dispatchToJudge(judgeId, prompt, run = null) {
+  if (state.mode === 'single') return { ok: false, error: '已切换到单问模式' };
   if (!judgeId || !prompt) return { ok: false, error: '缺少裁判或对比提示词' };
   const judgeCol = document.getElementById(`col-${judgeId}`);
   if (judgeCol && state.collapsed.has(judgeId)) {
@@ -1724,6 +1760,8 @@ async function dispatchToJudge(judgeId, prompt, run = null) {
   state.lockedSites.add(judgeId);
   const judgeFrame = state.frames.get(judgeId);
   const frameChanged = () => state.frames.get(judgeId) !== judgeFrame;
+  const generation = multiWorkGeneration;
+  const modeChanged = () => generation !== multiWorkGeneration;
   const releaseJudgeLock = () => {
     if (!frameChanged()) state.lockedSites.delete(judgeId);
   };
@@ -1741,6 +1779,7 @@ async function dispatchToJudge(judgeId, prompt, run = null) {
     verifyMs: 0,
   }, judgeId === 'gemini' ? 120000 : 30000);
 
+  if (modeChanged()) return { ok: false, error: '已切换到单问模式' };
   if (frameChanged()) return { ok: false, error: '裁判页面已切换' };
 
   if (!prep.ok) {
@@ -1752,6 +1791,7 @@ async function dispatchToJudge(judgeId, prompt, run = null) {
 
   setMeta(judgeId, '👑 触发裁判作答…');
   const fired = await send(judgeId, { type: 'fire', preparationId: prep.preparationId }, 15000);
+  if (modeChanged()) return { ok: false, error: '已切换到单问模式' };
   if (frameChanged()) return { ok: false, error: '裁判页面已切换' };
   if (!fired.ok) {
     releaseJudgeLock();
@@ -1780,12 +1820,12 @@ async function dispatchToJudge(judgeId, prompt, run = null) {
     (state.currentRun === run && state.judgeId === judgeId);
 
   const judgeTicker = setInterval(async () => {
-    if (judgePollInFlight || judgeFinished) return;
-    if (frameChanged()) {
+    if (modeChanged() || frameChanged()) {
       judgeFinished = true;
       clearInterval(judgeTicker);
       return;
     }
+    if (judgePollInFlight || judgeFinished) return;
     judgePollInFlight = true;
     try {
       if (Date.now() - pollStart > maxPoll) {
@@ -1800,7 +1840,7 @@ async function dispatchToJudge(judgeId, prompt, run = null) {
         return;
       }
       const r = await send(judgeId, { type: 'peek' }, 4000);
-      if (frameChanged()) return;
+      if (modeChanged() || frameChanged()) return;
       if (r.ok) {
         const curLen = r.length || 0;
         const curSignature = r.signature || `length:${curLen}`;
@@ -1854,6 +1894,7 @@ function dispatchRunToJudge(run, prompt) {
   if (run.dispatchPromise) return run.dispatchPromise;
 
   run.dispatchInFlight = true;
+  const generation = multiWorkGeneration;
   logDiagnostic('开始派发裁判', { judgeId: run.judgeId, cachedIds: Object.keys(run.answers || {}) });
   updateDlgJudgeButton();
   const attempt = dispatchToJudge(run.judgeId, prompt, run)
@@ -1865,16 +1906,18 @@ function dispatchRunToJudge(run, prompt) {
       } else {
         run.dispatchPromise = null;
       }
-      updateDlgJudgeButton();
+      if (generation === multiWorkGeneration) updateDlgJudgeButton();
       return result;
     })
     .catch((error) => {
       logDiagnostic('裁判派发异常', { judgeId: run.judgeId, error: error?.message || String(error) });
-      state.lockedSites.delete(run.judgeId);
       run.dispatchInFlight = false;
       run.dispatchPromise = null;
-      $('#status').textContent = `裁判派发异常: ${error?.message || error}`;
-      updateDlgJudgeButton();
+      if (generation === multiWorkGeneration) {
+        state.lockedSites.delete(run.judgeId);
+        $('#status').textContent = `裁判派发异常: ${error?.message || error}`;
+        updateDlgJudgeButton();
+      }
       return { ok: false, error: error?.message || String(error) };
     });
   run.dispatchPromise = attempt;
@@ -2267,11 +2310,16 @@ async function collect() {
   // 轮询各栏字数，让用户看到进度而不是干等。
   let progressPollInFlight = false;
   const ticker = pendingIds.length ? setInterval(async () => {
+    if (state.currentRun !== run) {
+      clearInterval(ticker);
+      return;
+    }
     if (progressPollInFlight) return;
     progressPollInFlight = true;
     try {
       for (const id of pendingIds) {
         const r = await send(id, { type: 'peek' }, 4000);
+        if (state.currentRun !== run) return;
         if (r.ok) setMeta(id, `${r.length} 字`);
       }
     } finally {
@@ -2296,8 +2344,10 @@ async function collect() {
   if (ticker) clearInterval(ticker);
 
   if (state.currentRun !== run) {
-    state.busy = false;
-    $('#collect').disabled = false;
+    if (!state.currentRun) {
+      state.busy = false;
+      $('#collect').disabled = false;
+    }
     return;
   }
 

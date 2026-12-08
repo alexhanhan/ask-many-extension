@@ -83,6 +83,7 @@ function setWorkspaceMode(mode) {
   if (state.mode === mode) return;
   state.mode = mode;
   state.maximized = null;
+  if (mode === 'single') stopMultiWork();
   chrome.storage.local.set({ [STORE_MODE_KEY]: mode });
   buildHeader();
   buildCols();
