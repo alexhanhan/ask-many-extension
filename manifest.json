@@ -75,7 +75,8 @@
         "https://v2ex.com/*",
         "https://*.v2ex.com/*",
         "https://nodeseek.com/*",
-        "https://*.nodeseek.com/*"
+        "https://*.nodeseek.com/*",
+        "https://javaguide.cn/*"
       ],
       "js": ["adapters.js", "content.js"],
       "all_frames": true,

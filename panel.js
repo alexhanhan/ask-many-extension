@@ -23,6 +23,7 @@ logDiagnostic('工作台脚本已加载');
 const STORE_KEY = 'askmany:enabled';
 const STORE_VISIBLE_KEY = 'askmany:visible_models';
 const STORE_FORUMS_ADDED = 'askmany:forums_added';
+const STORE_JAVAGUIDE_ADDED = 'askmany:javaguide_added';
 const STORE_MODE_KEY = 'askmany:workspace_mode';
 const STORE_SWITCHER_POSITION_KEY = 'askmany:switcher_position';
 const STORE_SINGLE_KEY = 'askmany:single_model';
@@ -694,6 +695,7 @@ const SITE_THEMES = {
   muse: { color: '#60a5fa', badge: 'MU' },
   v2ex: { color: '#94a3b8', badge: 'V2' },
   nodeseek: { color: '#34d399', badge: 'NS' },
+  javaguide: { color: '#60a5fa', badge: 'JG' },
 };
 
 let draggedId = null;
@@ -710,8 +712,8 @@ function buildHeader() {
   const box = $('#sites');
   box.textContent = '';
   const single = state.mode === 'single';
-  for (const a of A.ADAPTERS) {
-    if (!state.visibleModels.has(a.id)) continue;
+  for (const id of visibleWorkspaceIds()) {
+    const a = A.byId(id);
     const item = el(single ? 'button' : 'div', { className: 'model-item', id: `item-${a.id}` });
     item.draggable = true;
     bindModelDrag(item, a.id);
@@ -723,6 +725,7 @@ function buildHeader() {
     if (single) {
       item.type = 'button';
       item.append(modelBadge(a), el('span', { className: 'model-name', textContent: a.name }),
+        el('kbd', { ariaHidden: 'true' }),
         el('span', { className: 'model-dot', id: `dot-${a.id}` }));
       item.onclick = () => switchSinglePage(a.id);
       continue;
@@ -853,7 +856,7 @@ function buildCols() {
 function updateCount() {
   const countEl = $('#enabledCount');
   if (countEl) {
-    countEl.textContent = `已选 ${state.enabled.size} / ${state.visibleModels.size} 个模型`;
+    countEl.textContent = `已选 ${state.enabled.size} / ${visibleWorkspaceIds('multi').length} 个模型`;
   }
 }
 
@@ -1224,8 +1227,13 @@ function setLayoutMode(mode) {
   chrome.storage.local.set({ [STORE_LAYOUT_KEY]: mode });
 }
 
+function multiModelSelection(ids) {
+  const visible = new Set(visibleWorkspaceIds('multi'));
+  return new Set([...ids].filter(id => visible.has(id)));
+}
+
 async function setEnabledModels(newSet) {
-  state.enabled = new Set([...newSet].filter(id => state.visibleModels.has(id)));
+  state.enabled = multiModelSelection(newSet);
   if (state.judgeId && !state.enabled.has(state.judgeId)) {
     setJudge(null);
   }
@@ -1420,7 +1428,7 @@ function makeCol(a) {
   const frame = el('iframe', {
     src: a.accountChooserUrl && state.geminiUrl ? state.geminiUrl : a.url,
     id: `if-${a.id}`,
-    allow: "clipboard-write; microphone 'src'",
+    allow: a.frameAllow ?? "clipboard-write; microphone 'src'",
   });
 
   const fb = el('div', { className: 'fallback' });
@@ -2610,6 +2618,7 @@ function initFooterResize(saved) {
     STORE_KEY,
     STORE_VISIBLE_KEY,
     STORE_FORUMS_ADDED,
+    STORE_JAVAGUIDE_ADDED,
     STORE_MODE_KEY,
     STORE_SWITCHER_POSITION_KEY,
     STORE_SINGLE_KEY,
@@ -2646,12 +2655,18 @@ function initFooterResize(saved) {
   }
   const savedVisible = saved[STORE_VISIBLE_KEY];
   state.visibleModels = new Set(state.order.filter(id => !Array.isArray(savedVisible) || savedVisible.includes(id)));
-  if (!saved[STORE_FORUMS_ADDED]) {
-    state.visibleModels.add('v2ex');
-    state.visibleModels.add('nodeseek');
-    await chrome.storage.local.set({ [STORE_FORUMS_ADDED]: true, [STORE_VISIBLE_KEY]: [...state.visibleModels] });
+  if (!saved[STORE_FORUMS_ADDED] || !saved[STORE_JAVAGUIDE_ADDED]) {
+    if (!saved[STORE_FORUMS_ADDED]) {
+      state.visibleModels.add('v2ex');
+      state.visibleModels.add('nodeseek');
+    }
+    if (!saved[STORE_JAVAGUIDE_ADDED]) state.visibleModels.add('javaguide');
+    await chrome.storage.local.set({
+      [STORE_FORUMS_ADDED]: true, [STORE_JAVAGUIDE_ADDED]: true,
+      [STORE_VISIBLE_KEY]: [...state.visibleModels],
+    });
   }
-  state.enabled = new Set((Array.isArray(ids) ? ids : ['chatgpt', 'deepseek']).filter(id => state.visibleModels.has(id)));
+  state.enabled = multiModelSelection(Array.isArray(ids) ? ids : ['chatgpt', 'deepseek']);
   state.mode = saved[STORE_MODE_KEY] === 'single' ? 'single' : 'multi';
   state.singleId = state.visibleModels.has(saved[STORE_SINGLE_KEY]) ? saved[STORE_SINGLE_KEY] :
     state.order.find(id => state.enabled.has(id)) || state.order.find(id => state.visibleModels.has(id)) || null;

@@ -165,9 +165,16 @@ function bindPageSwitcher(savedPosition) {
   });
 }
 
+function workspaceModelIds(mode = state.mode) {
+  return state.order.filter(id => mode === 'single' || !A.byId(id).singleOnly);
+}
+
+function visibleWorkspaceIds(mode = state.mode) {
+  return workspaceModelIds(mode).filter(id => state.visibleModels.has(id));
+}
+
 function switchableModelIds() {
-  return state.order.filter(id => state.visibleModels.has(id) &&
-    (state.mode === 'single' || state.enabled.has(id)));
+  return visibleWorkspaceIds().filter(id => state.mode === 'single' || state.enabled.has(id));
 }
 
 function activateModel(id) {
@@ -202,7 +209,7 @@ function updateWorkspaceChrome() {
   $('#multiMode').setAttribute('aria-pressed', String(!single));
   $('#sidebar').classList.toggle('collapsed', !single && state.sidebarCollapsed);
   $('#pageSwitcher').hidden = !state.maximized;
-  $('#emptyWorkspace').hidden = state.visibleModels.size !== 0;
+  $('#emptyWorkspace').hidden = visibleWorkspaceIds().length !== 0;
   $('#focusWorkspace').disabled = single ? !state.singleId : !state.enabled.size;
   const ids = switchableModelIds();
   if (single) {
@@ -213,6 +220,7 @@ function updateWorkspaceChrome() {
       item.setAttribute('aria-pressed', String(id === state.singleId));
       item.title = modelShortcutLabel(index);
       item.setAttribute('aria-keyshortcuts', item.title);
+      item.querySelector('kbd').textContent = item.title;
     }
   }
   const list = $('#switchList');
@@ -238,6 +246,7 @@ function updateWorkspaceChrome() {
 
 function openModelSettings() {
   const dialog = $('#modelSettings');
+  const ids = workspaceModelIds();
   const draft = new Set(state.visibleModels);
   const search = $('#modelSearch');
   search.value = '';
@@ -246,9 +255,10 @@ function openModelSettings() {
     const shown = $('#shownModels'), hidden = $('#hiddenModels');
     shown.replaceChildren();
     hidden.replaceChildren();
-    $('#shownCount').textContent = draft.size;
-    $('#hiddenCount').textContent = state.order.length - draft.size;
-    for (const id of state.order) {
+    const shownCount = ids.filter(id => draft.has(id)).length;
+    $('#shownCount').textContent = shownCount;
+    $('#hiddenCount').textContent = ids.length - shownCount;
+    for (const id of ids) {
       const site = A.byId(id);
       const host = new URL(site.url).hostname;
       if (!(site.name + ' ' + host).toLowerCase().includes(query)) continue;

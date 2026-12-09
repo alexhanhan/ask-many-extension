@@ -868,6 +868,15 @@
       manualOnly: true,
       onFrameReady: setupNodeseekTheme,
     },
+    {
+      id: 'javaguide',
+      name: 'JavaGuide',
+      url: 'https://javaguide.cn/',
+      host: /^javaguide\.cn$/,
+      manualOnly: true,
+      singleOnly: true,
+      frameAllow: 'clipboard-write',
+    },
   ];
 
   const bySite = (hostname) => ADAPTERS.find((a) => a.host.test(hostname)) || null;
