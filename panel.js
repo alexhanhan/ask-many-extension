@@ -24,6 +24,7 @@ const STORE_KEY = 'askmany:enabled';
 const STORE_VISIBLE_KEY = 'askmany:visible_models';
 const STORE_FORUMS_ADDED = 'askmany:forums_added';
 const STORE_MODE_KEY = 'askmany:workspace_mode';
+const STORE_SWITCHER_POSITION_KEY = 'askmany:switcher_position';
 const STORE_SINGLE_KEY = 'askmany:single_model';
 const STORE_GEMINI_URL_KEY = 'askmany:gemini_url';
 const STORE_ORDER_KEY = 'askmany:order';
@@ -109,7 +110,7 @@ function startPointerDrag(e, { bodyClass, activeElement, onMove, onEnd }) {
     } catch (_) {
       // Pointer capture may already be gone after cancellation or window blur.
     }
-    onEnd?.();
+    onEnd?.(ev);
   };
 
   e.preventDefault();
@@ -251,6 +252,14 @@ function watchFrameLoad(siteId) {
 
 // content script 启动时会发 frame-ready；面板据此知道每个站点落在哪个 frameId。
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg?.type === 'switch-model-number') {
+    const frame = state.frames.get(msg.siteId);
+    if (frame && sender.tab?.id === state.tabId && sender.frameId === frame.frameId &&
+        document.activeElement === document.getElementById('if-' + msg.siteId)) {
+      switchModelByNumber(msg.number);
+    }
+    return false;
+  }
   if (msg?.type === 'exit-page-focus' && state.maximized && msg.siteId === state.maximized &&
       sender.tab?.id === state.tabId && sender.frameId === state.frames.get(msg.siteId)?.frameId) {
     toggleMaximize(state.maximized);
@@ -2602,6 +2611,7 @@ function initFooterResize(saved) {
     STORE_VISIBLE_KEY,
     STORE_FORUMS_ADDED,
     STORE_MODE_KEY,
+    STORE_SWITCHER_POSITION_KEY,
     STORE_SINGLE_KEY,
     STORE_ORDER_KEY,
     STORE_LAYOUT_KEY,
@@ -2724,7 +2734,7 @@ function initFooterResize(saved) {
 
   await chrome.runtime.sendMessage({ type: 'ensure-framing' }).catch(() => {});
 
-  bindWorkspace();
+  bindWorkspace(saved[STORE_SWITCHER_POSITION_KEY]);
   buildHeader();
   buildCols();
   setJudge(state.judgeId);

@@ -71,22 +71,36 @@
   gap: 16px;
   background: var(--bg-app);
 }
-#pageSwitcher { position: fixed; z-index: 60; top: 2px; left: 2px; padding: 0 3px 6px 0; }
+#pageSwitcher {
+  --trigger-width: 32px;
+  --trigger-height: 27px;
+  position: fixed;
+  z-index: 60;
+  left: clamp(0px, var(--switch-x, 2px), 100vw - var(--trigger-width));
+  top: clamp(0px, var(--switch-y, 2px), 100vh - var(--trigger-height));
+}
 #switchTrigger {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 27px;
+  width: var(--trigger-width);
+  height: var(--trigger-height);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
   color: white;
   background: #1b2941;
   border: 1px solid #52647e;
   border-radius: 7px;
 }
+#switchTrigger:active { cursor: grabbing; }
+.is-moving-switcher iframe { pointer-events: none; }
 #switchMenu {
   position: absolute;
   top: 100%;
   left: 0;
-  width: 216px;
+  width: min(216px, 100vw);
+  max-height: var(--menu-space);
+  overflow-y: auto;
   padding: 8px;
   border: 1px solid #374862;
   border-radius: 11px;
@@ -94,17 +108,18 @@
   color: #e2ebf8;
   box-shadow: 0 8px 28px #10182840;
 }
+#switchMenu:not([hidden]) { display: flex; flex-direction: column; }
+#switchList { overflow-y: auto; }
 #switchMenu strong { display: block; margin: 2px 6px 7px; color: #adbed4; font-size: 12px; }
-#switchList { max-height: calc(100dvh - 142px); overflow-y: auto; }
 #switchMenu button {
   display: flex; align-items: center; gap: 8px;
   width: 100%; min-height: 33px; padding: 6px 8px;
   border: 0; border-radius: 5px; text-align: left; color: inherit; background: none;
 }
 #switchMenu button:is(:hover, :focus-visible), #switchMenu [aria-current="true"] { background: #2b3c56; }
-#switchMenu [aria-current="true"]::after { content: '✓'; margin-left: auto; color: #94e4d0; }
+#switchMenu [aria-current="true"]::after { content: '✓'; color: #94e4d0; }
 #switchMenu #leaveFocus { margin-top: 6px; border-top: 1px solid #39475d; border-radius: 0; }
-#leaveFocus kbd { margin-left: auto; font: 11px system-ui; color: #adbed4; }
+#switchMenu kbd { margin-left: auto; white-space: nowrap; font: 11px system-ui; color: #adbed4; }
 #modelSettings { max-width: 710px; overflow: auto; }
 #modelSettings form { padding: 20px; }
 .settings-title, .settings-actions { display: flex; align-items: center; gap: 8px; }

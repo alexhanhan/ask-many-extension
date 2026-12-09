@@ -81,6 +81,16 @@
   }
   if (!isDirectChildFrame) return;
 
+  if (location.ancestorOrigins?.[0] === `chrome-extension://${chrome.runtime.id}`) {
+    window.addEventListener('keydown', event => {
+      const number = A.modelShortcutNumber(event);
+      if (!number) return;
+      event.preventDefault();
+      event.stopPropagation();
+      chrome.runtime.sendMessage({ type: 'switch-model-number', siteId: site.id, number }).catch(() => {});
+    }, true);
+  }
+
   try {
     site.onFrameReady?.(document, window);
   } catch (error) {

@@ -873,6 +873,14 @@
   const bySite = (hostname) => ADAPTERS.find((a) => a.host.test(hostname)) || null;
   const byId = (id) => ADAPTERS.find((a) => a.id === id) || null;
 
+  // 工作台和内嵌页面共用。按键盘位置识别，Shift 不会把数字键变成标点。
+  function modelShortcutNumber(event) {
+    if (!event.isTrusted || event.defaultPrevented || event.isComposing || event.repeat ||
+        !event.altKey || event.ctrlKey || event.metaKey || !/^Digit[0-9]$/.test(event.code)) return 0;
+    const number = Number(event.code.slice(-1)) || 10;
+    return event.shiftKey ? number + 10 : number;
+  }
+
   // 发送按钮排除黑名单：防止将"分享"、"取消"、"复制"等操作误判为发送键
   const FORBIDDEN_SEND_WORDS = [
     '分享', 'share', '取消', 'cancel', '全选', '创建分享',
@@ -1625,7 +1633,7 @@ ${blocks}
   }
 
   root.AskManyAdapters = {
-    ADAPTERS, bySite, byId,
+    ADAPTERS, bySite, byId, modelShortcutNumber,
     fillInput, fillInputVerified, normText, sendable, waitSendable, submit, submitVerified, pressEnter,
     attachFiles, waitForUploads, base64ToFile, countChips, pasteFiles, setFileInput,
     answerSnapshot, latestAnswer, answerCount, answerDiagnostics, waitForStableAnswer, buildComparePrompt,

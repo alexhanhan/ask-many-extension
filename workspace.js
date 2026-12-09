@@ -90,8 +90,108 @@ function setWorkspaceMode(mode) {
 }
 
 function setSwitcherOpen(open) {
-  $('#switchMenu').hidden = !open;
-  $('#switchTrigger').setAttribute('aria-expanded', String(open));
+  const menu = $('#switchMenu');
+  const trigger = $('#switchTrigger');
+  menu.hidden = !open;
+  trigger.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+
+  const rect = trigger.getBoundingClientRect();
+  const below = window.innerHeight - rect.bottom;
+  const opensAbove = rect.top > below;
+  menu.style.top = opensAbove ? 'auto' : '100%';
+  menu.style.bottom = opensAbove ? '100%' : 'auto';
+  menu.style.setProperty('--menu-space', (opensAbove ? rect.top : below) + 'px');
+  menu.style.left = Math.min(0, window.innerWidth - rect.left - menu.offsetWidth) + 'px';
+}
+
+function bindPageSwitcher(savedPosition) {
+  const switcher = $('#pageSwitcher');
+  const trigger = $('#switchTrigger');
+  let tracking = false;
+  let suppressClick = false;
+  function place(x, y) {
+    switcher.style.setProperty('--switch-x', x + 'px');
+    switcher.style.setProperty('--switch-y', y + 'px');
+  }
+  if (Number.isFinite(savedPosition?.x) && Number.isFinite(savedPosition?.y)) {
+    place(savedPosition.x, savedPosition.y);
+  }
+
+  trigger.onpointerdown = event => {
+    if (!event.isPrimary || event.button !== 0 || tracking) return;
+    const { left, top } = trigger.getBoundingClientRect();
+    tracking = true;
+    suppressClick = false;
+    trigger.focus({ preventScroll: true });
+    startPointerDrag(event, {
+      bodyClass: 'is-moving-switcher',
+      onMove(move) {
+        const dx = move.clientX - event.clientX;
+        const dy = move.clientY - event.clientY;
+        if (!suppressClick) {
+          if (Math.hypot(dx, dy) < 5) return;
+          suppressClick = true;
+          setSwitcherOpen(false);
+        }
+        place(left + dx, top + dy);
+      },
+      onEnd(end) {
+        tracking = false;
+        if (!suppressClick && end.type === 'pointerup' && end.pointerType === 'touch') {
+          setSwitcherOpen(true);
+        }
+        if (!suppressClick || switcher.hidden) return;
+        const { left: x, top: y } = trigger.getBoundingClientRect();
+        place(x, y);
+        chrome.storage.local.set({ [STORE_SWITCHER_POSITION_KEY]: { x, y } });
+      },
+    });
+  };
+  trigger.onclick = event => {
+    if (!suppressClick || event.detail === 0) setSwitcherOpen(true);
+  };
+  switcher.onpointerenter = event => {
+    if (!tracking && event.pointerType === 'mouse') setSwitcherOpen(true);
+  };
+  switcher.onpointerleave = event => {
+    if (event.pointerType === 'mouse') setSwitcherOpen(false);
+  };
+  switcher.onfocusout = event => {
+    if (!switcher.contains(event.relatedTarget)) setSwitcherOpen(false);
+  };
+  window.addEventListener('resize', () => {
+    if (!$('#switchMenu').hidden) setSwitcherOpen(true);
+  });
+}
+
+function switchableModelIds() {
+  return state.order.filter(id => state.visibleModels.has(id) &&
+    (state.mode === 'single' || state.enabled.has(id)));
+}
+
+function activateModel(id) {
+  if (state.mode === 'single') switchSinglePage(id);
+  else {
+    if (state.maximized !== id) toggleMaximize(id);
+    document.getElementById('open-tab-' + id)?.click();
+  }
+  setSwitcherOpen(false);
+  const control = state.maximized ? $('#switchTrigger') : document.getElementById('item-' + id);
+  control?.focus({ preventScroll: true });
+}
+
+function switchModelByNumber(number) {
+  if (!Number.isInteger(number) || number < 1 || number > 20 || document.querySelector(':modal')) return false;
+  const id = switchableModelIds()[number - 1];
+  if (!id) return false;
+  activateModel(id);
+  return true;
+}
+
+function modelShortcutLabel(index) {
+  if (index >= 20) return '';
+  return (index < 10 ? 'Alt+' : 'Alt+Shift+') + (index + 1) % 10;
 }
 
 function updateWorkspaceChrome() {
@@ -104,12 +204,15 @@ function updateWorkspaceChrome() {
   $('#pageSwitcher').hidden = !state.maximized;
   $('#emptyWorkspace').hidden = state.visibleModels.size !== 0;
   $('#focusWorkspace').disabled = single ? !state.singleId : !state.enabled.size;
+  const ids = switchableModelIds();
   if (single) {
-    for (const id of state.visibleModels) {
+    for (const [index, id] of ids.entries()) {
       const item = document.getElementById('item-' + id);
       if (!item) continue;
       item.classList.toggle('active', id === state.singleId);
       item.setAttribute('aria-pressed', String(id === state.singleId));
+      item.title = modelShortcutLabel(index);
+      item.setAttribute('aria-keyshortcuts', item.title);
     }
   }
   const list = $('#switchList');
@@ -118,23 +221,17 @@ function updateWorkspaceChrome() {
     setSwitcherOpen(false);
     return;
   }
-  for (const id of state.order) {
-    if (!state.visibleModels.has(id)) continue;
-    if (!single && !state.enabled.has(id)) continue;
+  for (const [index, id] of ids.entries()) {
     const site = A.byId(id);
     const button = el('button', { type: 'button' });
     button.setAttribute('aria-current', String(id === state.maximized));
     button.append(modelBadge(site), site.name);
-    button.onclick = () => {
-      if (single) switchSinglePage(id);
-      else {
-        if (state.maximized !== id) toggleMaximize(id);
-        const external = document.getElementById('open-tab-' + id);
-        if (external) external.click();
-      }
-      setSwitcherOpen(false);
-      $('#switchTrigger').focus();
-    };
+    const shortcut = modelShortcutLabel(index);
+    if (shortcut) {
+      button.setAttribute('aria-keyshortcuts', shortcut);
+      button.append(el('kbd', { textContent: shortcut }));
+    }
+    button.onclick = () => activateModel(id);
     list.append(button);
   }
 }
@@ -193,7 +290,7 @@ function openModelSettings() {
   search.focus();
 }
 
-function bindWorkspace() {
+function bindWorkspace(switcherPosition) {
   document.addEventListener('visibilitychange', refreshExternalStatus);
   $('#singleMode').onclick = () => setWorkspaceMode('single');
   $('#multiMode').onclick = () => setWorkspaceMode('multi');
@@ -206,14 +303,15 @@ function bindWorkspace() {
       if (state.maximized && site.externalTabPattern) openNativeSite(site);
     }
   };
-  const switcher = $('#pageSwitcher');
-  switcher.onpointerenter = () => setSwitcherOpen(true);
-  switcher.onpointerleave = () => setSwitcherOpen(false);
-  switcher.onfocusout = event => {
-    if (!switcher.contains(event.relatedTarget)) setSwitcherOpen(false);
-  };
-  $('#switchTrigger').onclick = () => setSwitcherOpen(true);
+  bindPageSwitcher(switcherPosition);
   $('#leaveFocus').onclick = () => toggleMaximize(state.maximized);
+  window.addEventListener('keydown', event => {
+    const number = A.modelShortcutNumber(event);
+    if (number && switchModelByNumber(number)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
   window.addEventListener('keydown', event => {
     if (event.key === 'Escape' && !event.isComposing && state.maximized) {
       event.preventDefault();
