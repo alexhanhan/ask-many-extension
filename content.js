@@ -7,16 +7,12 @@
 
   const A = globalThis.AskManyAdapters;
   if (!A) return;
-
-  const site = A.bySite(location.hostname);
-  if (!site) return;
+  if (globalThis.__askManyContentLoaded) return;
+  globalThis.__askManyContentLoaded = true;
 
   const diagnosticVersion = 'send-20261020-2';
-  let preparedSite = site;
   const instanceToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  let prepareSequence = 0;
-  let preparationId = null;
-  let multiWorkGeneration = 0;
+  const CUSTOM_SITES_KEY = 'askmany:custom_sites';
 
   const answerSignature = (text) => {
     if (!text) return '';
@@ -28,105 +24,115 @@
     return `${text.length}:${(hash >>> 0).toString(36)}`;
   };
 
-  async function waitForFreshStableAnswer(
-    baselineSignature,
-    baselineAnswerCount,
-    assertActive,
-    maxWait = A.MAX_WAIT_MS
-  ) {
-    const deadline = Date.now() + maxWait;
-    let started = false;
-    let previousSignature = '';
-    let previousText = '';
-    let stableRounds = 0;
-
-    while (Date.now() < deadline) {
-      assertActive();
-      const snapshot = A.answerSnapshot(site, document);
-      const text = snapshot.text || '';
-      const signature = answerSignature(text);
-      const count = snapshot.count;
-      if (!started) {
-        const hasNewNode = Number.isFinite(baselineAnswerCount) && count > baselineAnswerCount;
-        if (!hasNewNode && signature === baselineSignature) {
-          await A.sleep(A.POLL_MS);
-          continue;
-        }
-        started = true;
-      }
-
-      if (text && signature === previousSignature) {
-        stableRounds++;
-        if (stableRounds >= A.STABLE_ROUNDS) return text;
-      } else {
-        stableRounds = 0;
-        previousSignature = signature;
-        previousText = text;
-      }
-      await A.sleep(A.POLL_MS);
-    }
-
-    assertActive();
-    return started ? previousText : null;
-  }
-
   // 只接受面板直接创建的 AI iframe。普通站点标签页和 AI 页面内部的
   // 同源子 frame 也会命中 manifest；后者若上报相同 siteId，会覆盖正确
   // frameId，导致后续指令被投递到没有输入框的子 frame。
   const inFrame = window.top !== window.self;
   const isDirectChildFrame = inFrame && window.parent === window.top;
-  if (!inFrame && site.accountChooserUrl) {
+  const windowName = typeof window.name === 'string' ? window.name : '';
+  const prefersCustomNamed = windowName.startsWith('askmany:custom_');
+  const syncSite = prefersCustomNamed ? null : A.bySite(location.hostname, { windowName });
+
+  if (!inFrame && (syncSite || A.bySite(location.hostname))?.accountChooserUrl) {
     // 后台只处理由工作台发起的账号选择页签；普通独立页签不会影响工作台。
     chrome.runtime.sendMessage({ type: 'gemini-account-ready' }).catch(() => {});
   }
   if (!isDirectChildFrame) return;
 
-  if (location.ancestorOrigins?.[0] === `chrome-extension://${chrome.runtime.id}`) {
-    window.addEventListener('keydown', event => {
-      const number = A.modelShortcutNumber(event);
-      if (!number) return;
-      event.preventDefault();
-      event.stopPropagation();
-      chrome.runtime.sendMessage({ type: 'switch-model-number', siteId: site.id, number }).catch(() => {});
-    }, true);
-  }
+  function initSiteFrame(site) {
+    let preparedSite = site;
+    let prepareSequence = 0;
+    let preparationId = null;
+    let multiWorkGeneration = 0;
 
-  try {
-    site.onFrameReady?.(document, window);
-  } catch (error) {
-    console.warn('[同问] 站点初始化钩子异常', site.id, error.message);
-  }
+    async function waitForFreshStableAnswer(
+      baselineSignature,
+      baselineAnswerCount,
+      assertActive,
+      maxWait = A.MAX_WAIT_MS
+    ) {
+      const deadline = Date.now() + maxWait;
+      let started = false;
+      let previousSignature = '';
+      let previousText = '';
+      let stableRounds = 0;
 
-  window.addEventListener?.('keydown', (event) => {
-    if (event.key === 'Escape' && event.isTrusted && !event.isComposing && !event.defaultPrevented) {
-      chrome.runtime.sendMessage({ type: 'exit-page-focus', siteId: site.id }).catch(() => {});
+      while (Date.now() < deadline) {
+        assertActive();
+        const snapshot = A.answerSnapshot(site, document);
+        const text = snapshot.text || '';
+        const signature = answerSignature(text);
+        const count = snapshot.count;
+        if (!started) {
+          const hasNewNode = Number.isFinite(baselineAnswerCount) && count > baselineAnswerCount;
+          if (!hasNewNode && signature === baselineSignature) {
+            await A.sleep(A.POLL_MS);
+            continue;
+          }
+          started = true;
+        }
+
+        if (text && signature === previousSignature) {
+          stableRounds++;
+          if (stableRounds >= A.STABLE_ROUNDS) return text;
+        } else {
+          stableRounds = 0;
+          previousSignature = signature;
+          previousText = text;
+        }
+        await A.sleep(A.POLL_MS);
+      }
+
+      assertActive();
+      return started ? previousText : null;
     }
-  });
 
-  if (site.accountEntry) {
-    document.addEventListener('click', (event) => {
-      if (!event.isTrusted || event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-      const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
-      if (!site.accountEntry(target)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      chrome.runtime.sendMessage({ type: 'open-gemini-account' })
-        .then((result) => {
-          if (!result?.ok) console.warn('[同问] 账号选择页打开失败', result?.error);
-        })
-        .catch((error) => console.warn('[同问] 账号选择页打开失败', error.message));
-    }, true);
-  }
+    if (location.ancestorOrigins?.[0] === `chrome-extension://${chrome.runtime.id}`) {
+      window.addEventListener('keydown', event => {
+        const number = A.modelShortcutNumber(event);
+        if (!number) return;
+        event.preventDefault();
+        event.stopPropagation();
+        chrome.runtime.sendMessage({ type: 'switch-model-number', siteId: site.id, number }).catch(() => {});
+      }, true);
+    }
 
-  // 让面板知道"我在这个 frame 里，可以接指令了"。
-  // iframe 内的 content script 无法直接被面板 postMessage 找到（跨源），
-  // 所以走 runtime 消息由 background 按 frameId 投递。
-  console.info(`[同问诊断][${diagnosticVersion}][${site.id}] 站点脚本已加载`);
-  chrome.runtime.sendMessage({
-    type: 'frame-ready', siteId: site.id, inFrame, diagnosticVersion,
-  }).catch((error) => console.warn('[同问诊断] 站点注册失败', site.id, error.message));
+    try {
+      site.onFrameReady?.(document, window);
+    } catch (error) {
+      console.warn('[同问] 站点初始化钩子异常', site.id, error.message);
+    }
 
-  chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    window.addEventListener?.('keydown', (event) => {
+      if (event.key === 'Escape' && event.isTrusted && !event.isComposing && !event.defaultPrevented) {
+        chrome.runtime.sendMessage({ type: 'exit-page-focus', siteId: site.id }).catch(() => {});
+      }
+    });
+
+    if (site.accountEntry) {
+      document.addEventListener('click', (event) => {
+        if (!event.isTrusted || event.button > 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const target = event.target?.nodeType === 1 ? event.target : event.target?.parentElement;
+        if (!site.accountEntry(target)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        chrome.runtime.sendMessage({ type: 'open-gemini-account' })
+          .then((result) => {
+            if (!result?.ok) console.warn('[同问] 账号选择页打开失败', result?.error);
+          })
+          .catch((error) => console.warn('[同问] 账号选择页打开失败', error.message));
+      }, true);
+    }
+
+    // 让面板知道"我在这个 frame 里，可以接指令了"。
+    // iframe 内的 content script 无法直接被面板 postMessage 找到（跨源），
+    // 所以走 runtime 消息由 background 按 frameId 投递。
+    console.info(`[同问诊断][${diagnosticVersion}][${site.id}] 站点脚本已加载`);
+    chrome.runtime.sendMessage({
+      type: 'frame-ready', siteId: site.id, inFrame, diagnosticVersion,
+    }).catch((error) => console.warn('[同问诊断] 站点注册失败', site.id, error.message));
+
+    chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (!msg || msg.siteId !== site.id) return false;
     // 记录最新的模式代数，避免切回多问后，迟到的旧消息又开始扫描。
     const requestGeneration = Number.isInteger(msg.multiWorkGeneration)
@@ -369,6 +375,21 @@
       return true;
     }
 
-    return false;
-  });
+      return false;
+    });
+  }
+
+  if (syncSite) {
+    initSiteFrame(syncSite);
+    return;
+  }
+
+  if (location.ancestorOrigins?.[0] === `chrome-extension://${chrome.runtime.id}` &&
+      chrome.storage?.local?.get && typeof A.setCustomSites === 'function') {
+    chrome.storage.local.get(CUSTOM_SITES_KEY).then((saved) => {
+      A.setCustomSites(saved?.[CUSTOM_SITES_KEY]);
+      const resolved = A.bySite(location.hostname, { windowName }) || A.bySite(location.hostname);
+      if (resolved) initSiteFrame(resolved);
+    }).catch(() => {});
+  }
 })();

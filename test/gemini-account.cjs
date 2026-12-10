@@ -53,7 +53,7 @@ const store = (values) => ({
   remove: async (key) => { delete values[key]; },
 });
 const chrome = {
-  storage: { session: store(session), local: store(local) },
+  storage: { session: store(session), local: store(local), onChanged: { addListener() {} } },
   tabs: {
     get: async (id) => { if (!tabs.has(id)) throw new Error('no tab'); return tabs.get(id); },
     create: async (args) => { const tab = { id: nextId++, ...args }; tabs.set(tab.id, tab); writes.push('create'); return tab; },
@@ -62,6 +62,8 @@ const chrome = {
   },
   runtime: {
     getURL: () => panelUrl,
+    onInstalled: { addListener() {} },
+    onStartup: { addListener() {} },
     sendMessage: async (msg) => { notifications.push(msg); return { ok: true }; },
     onMessage: { addListener(fn) { backgroundListener = fn; } },
   },
@@ -71,6 +73,7 @@ const chrome = {
 // 验证后台通知经过真实 panel.js 监听器，确实重载对应窗口并清除旧基线。
 const panelDocument = parseHTML('<main id="main"></main><div id="status"></div>').document;
 const panelState = {
+  loadedFrames: new Set(),
   tabId: 10, frames: new Map([['gemini', { tabId: 10, frameId: 3 }]]),
   judgeId: null, collapsed: new Set(), maximized: null,
   currentRun: { question: 'old question' }, judgePrompt: 'old prompt',

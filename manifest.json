@@ -11,10 +11,13 @@
   },
   "permissions": [
     "declarativeNetRequestWithHostAccess",
+    "scripting",
     "storage",
     "tabs"
   ],
   "host_permissions": [
+    "http://*/*",
+    "https://*/*",
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",
     "https://chat.deepseek.com/*",
@@ -80,6 +83,11 @@
       ],
       "js": ["adapters.js", "content.js"],
       "all_frames": true,
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://*.v2ex.com/*"],
+      "js": ["v2ex-sidebar.js"],
       "run_at": "document_idle"
     }
   ],

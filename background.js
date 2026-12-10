@@ -11,6 +11,8 @@
 
 const RULE_ID = 8801;
 const SW_RULE_ID = 8802;
+const CUSTOM_SCRIPT_ID = 'askmany-custom-sites';
+const CUSTOM_SITES_KEY = 'askmany:custom_sites';
 const GEMINI_ACCOUNT_KEY = 'askmany:gemini_url';
 const ACCOUNT_SWITCH_PREFIX = 'askmany:account-switch:';
 const GEMINI_ACCOUNT_CHOOSER = 'https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fgemini.google.com%2Fapp';
@@ -25,30 +27,37 @@ const STRIP_HEADERS = [
   { header: 'cross-origin-resource-policy', operation: 'remove' },
 ];
 
-const TARGET_DOMAINS = [
-  'chatgpt.com',
-  'chat.openai.com',
-  'chat.deepseek.com',
-  'claude.ai',
-  'gemini.google.com',
-  'chat.qwen.ai',
-  'tongyi.aliyun.com',
-  'yuanbao.tencent.com',
-  'kimi.moonshot.cn',
-  'kimi.ai',
-  'doubao.com',
-  'chatglm.cn',
-  'grok.com',
-  'perplexity.ai',
-  'aistudio.xiaomimimo.com',
-  'mimo.mi.com',
-  'xiaomimimo.com',
-  'muse.ai',
-  'v2ex.com',
-  'nodeseek.com',
-];
+const BUILTIN_SW_DOMAINS = ['nodeseek.com'];
 
 const panelUrl = () => chrome.runtime.getURL('panel.html');
+const v2exKey = tabId => 'askmany:v2ex:' + tabId;
+
+function isV2exUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && /(^|\.)v2ex\.com$/.test(url.hostname) && !url.username && !url.password;
+  } catch { return false; }
+}
+
+async function v2exNavigation(msg, sender) {
+  if (sender.frameId !== 0 || !sender.tab || !isV2exUrl(sender.url)) return null;
+  const key = v2exKey(sender.tab.id);
+  const record = (await chrome.storage.session.get(key))[key];
+  if (!record) return null;
+  if (msg.type === 'v2ex-sidebar-ready') {
+    if (!record.restore) return { sites: record.sites };
+    await chrome.storage.session.set({ [key]: { ...record, restore: false } });
+    return { sites: record.sites, url: record.url, y: record.y };
+  }
+  const action = msg.action;
+  const valid = action?.type === 'multi' || action?.type === 'settings' ||
+    (action?.type === 'select' && action.id !== 'v2ex' && record.sites.some(site => site.id === action.id));
+  if (!valid || !isV2exUrl(msg.url) || new URL(msg.url).origin !== new URL(sender.url).origin) return null;
+  const y = Number.isFinite(msg.y) ? Math.max(0, msg.y) : 0;
+  await chrome.storage.session.set({ [key]: { ...record, url: msg.url, y, action, restore: false } });
+  await chrome.tabs.update(sender.tab.id, { url: panelUrl() });
+  return { ok: true };
+}
 
 function geminiAccountUrl(value) {
   try {
@@ -113,7 +122,62 @@ async function finishGeminiAccountSwitch(sender) {
   return { ok: true };
 }
 
+function collectCustomHosts(customSites) {
+  const domains = new Set();
+  const patterns = new Set();
+  if (!Array.isArray(customSites)) return { domains, patterns };
+
+  for (const item of customSites) {
+    try {
+      const parsed = new URL(item?.url);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+      const host = parsed.hostname.toLowerCase();
+      if (!host) continue;
+      domains.add(host);
+      patterns.add(`*://${host}/*`);
+      const isIpOrLocal = host === 'localhost' || /^\d+(?:\.\d+){3}$/.test(host) || host.includes(':');
+      if (!isIpOrLocal && host.includes('.')) {
+        const apex = host.startsWith('www.') ? host.slice(4) : host;
+        if (apex) {
+          domains.add(apex);
+          patterns.add(`*://*.${apex}/*`);
+        }
+      }
+    } catch {}
+  }
+  return { domains, patterns };
+}
+
+async function readCustomSites() {
+  const saved = await chrome.storage.local.get(CUSTOM_SITES_KEY).catch(() => ({}));
+  return collectCustomHosts(saved[CUSTOM_SITES_KEY]);
+}
+
+async function syncCustomContentScripts(patterns) {
+  if (!chrome.scripting?.registerContentScripts) return;
+  try {
+    const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [CUSTOM_SCRIPT_ID] }).catch(() => []);
+    if (existing.length) {
+      await chrome.scripting.unregisterContentScripts({ ids: [CUSTOM_SCRIPT_ID] }).catch(() => {});
+    }
+    const matches = [...patterns];
+    if (!matches.length) return;
+    await chrome.scripting.registerContentScripts([{
+      id: CUSTOM_SCRIPT_ID,
+      matches,
+      js: ['adapters.js', 'content.js'],
+      allFrames: true,
+      runAt: 'document_idle',
+    }]);
+  } catch (error) {
+    console.warn('[同问] 同步自定义网页脚本失败', error.message);
+  }
+}
+
 async function enableFraming(tabId) {
+  const { domains, patterns } = await readCustomSites();
+  const swDomains = [...new Set([...BUILTIN_SW_DOMAINS, ...domains])];
+  await syncCustomContentScripts(patterns);
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: [RULE_ID, SW_RULE_ID],
     addRules: [
@@ -122,9 +186,8 @@ async function enableFraming(tabId) {
         priority: 1,
         action: { type: 'modifyHeaders', responseHeaders: STRIP_HEADERS },
         condition: {
-          requestDomains: TARGET_DOMAINS,
           resourceTypes: ['sub_frame'],
-          tabIds: [tabId], // 关键：只在面板标签页里放行
+          tabIds: [tabId], // 关键：只在面板标签页里放行，覆盖内置与自定义内嵌网页
         },
       },
       {
@@ -132,15 +195,27 @@ async function enableFraming(tabId) {
         priority: 1,
         action: { type: 'modifyHeaders', responseHeaders: STRIP_HEADERS },
         condition: {
-          requestDomains: ['nodeseek.com'],
-          initiatorDomains: ['nodeseek.com'],
-          resourceTypes: ['other', 'xmlhttprequest'],
-          // NodeSeek 注册了 sw.js，会把子框架导航转成 Service Worker 内部 fetch（tabId 为 -1）。
+          requestDomains: swDomains,
+          initiatorDomains: swDomains,
+          resourceTypes: ['sub_frame', 'other', 'xmlhttprequest'],
+          // 部分站点注册了 sw.js，会把子框架导航转成 Service Worker 内部 fetch（tabId 为 -1）。
           tabIds: [-1],
         },
       },
     ],
   });
+}
+
+async function refreshActiveFraming(preferredTabId = null) {
+  const rules = await chrome.declarativeNetRequest.getSessionRules().catch(() => []);
+  const rule = rules.find((r) => r.id === RULE_ID);
+  const activeTabId = rule?.condition?.tabIds?.[0] ?? preferredTabId;
+  if (Number.isInteger(activeTabId)) {
+    await enableFraming(activeTabId);
+    return;
+  }
+  const { patterns } = await readCustomSites();
+  await syncCustomContentScripts(patterns);
 }
 
 async function disableFraming() {
@@ -163,6 +238,7 @@ chrome.action.onClicked.addListener(() => {
 
 // 面板关掉或导航离开就撤销规则，不留敞口。
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await chrome.storage.session.remove(v2exKey(tabId));
   await chrome.storage.session.remove(`${ACCOUNT_SWITCH_PREFIX}${tabId}`);
   const rules = await chrome.declarativeNetRequest.getSessionRules();
   const rule = rules.find((r) => r.id === RULE_ID);
@@ -171,15 +247,34 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 chrome.tabs.onUpdated.addListener(async (tabId, info) => {
   if (!info.url) return;
+  if (info.url !== panelUrl() && !isV2exUrl(info.url)) await chrome.storage.session.remove(v2exKey(tabId));
   const rules = await chrome.declarativeNetRequest.getSessionRules();
   const rule = rules.find((r) => r.id === RULE_ID);
   if (!rule || !rule.condition.tabIds?.includes(tabId)) return;
   if (!info.url.startsWith(panelUrl())) await disableFraming();
 });
 
+chrome.runtime.onInstalled.addListener(() => {
+  refreshActiveFraming().catch(() => {});
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  refreshActiveFraming().catch(() => {});
+});
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName === 'local' && changes[CUSTOM_SITES_KEY]) {
+    refreshActiveFraming().catch(() => {});
+  }
+});
+
 // 面板向各 iframe 转发指令：iframe 里跑的是 content script，
 // 用 frameId 精确投递，避免广播到无关 frame。
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg?.type === 'v2ex-sidebar-ready' || msg?.type === 'v2ex-return') {
+    v2exNavigation(msg, sender).then(respond).catch(error => respond({ error: error.message }));
+    return true;
+  }
   if (msg?.type === 'open-gemini-account') {
     openGeminiAccount(msg, sender)
       .then(respond)
@@ -194,6 +289,12 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   }
   if (msg?.type === 'ensure-framing' && sender.tab) {
     enableFraming(sender.tab.id).then(() => respond({ ok: true }));
+    return true;
+  }
+  if (msg?.type === 'sync-custom-sites') {
+    refreshActiveFraming(sender.tab?.id ?? null)
+      .then(() => respond({ ok: true }))
+      .catch((error) => respond({ ok: false, error: error.message }));
     return true;
   }
   if (msg?.type === 'relay') {

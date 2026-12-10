@@ -22,6 +22,8 @@ logDiagnostic('工作台脚本已加载');
 
 const STORE_KEY = 'askmany:enabled';
 const STORE_VISIBLE_KEY = 'askmany:visible_models';
+const STORE_SINGLE_VISIBLE_KEY = 'askmany:single_visible_models';
+const STORE_CUSTOM_SITES_KEY = 'askmany:custom_sites';
 const STORE_FORUMS_ADDED = 'askmany:forums_added';
 const STORE_JAVAGUIDE_ADDED = 'askmany:javaguide_added';
 const STORE_MODE_KEY = 'askmany:workspace_mode';
@@ -46,10 +48,13 @@ const state = {
   geminiReloadPending: false,
   enabled: new Set(),
   visibleModels: new Set(),
+  singleVisibleModels: new Set(),
+  customSites: [],
   mode: 'multi',
   singleId: null,
   order: [], // siteId[] 自定义排序数组
   frames: new Map(), // siteId -> {tabId, frameId}
+  loadedFrames: new Set(), // 自定义网页 iframe load 事件已触发
   busy: false,
   attachments: [], // {name, type, size, data(base64), url(预览用)}
   layout: 'grid', // 'grid' | 'scroll' | 'col-2' | 'col-3'
@@ -234,6 +239,7 @@ const frameLoadTimers = new Map();
 function finishFrameLoad(siteId, connected) {
   clearTimeout(frameLoadTimers.get(siteId));
   frameLoadTimers.delete(siteId);
+  if (connected) state.loadedFrames.add(siteId);
   const col = document.getElementById(`col-${siteId}`);
   if (!col) return;
   col.classList.toggle('blocked', !connected);
@@ -663,17 +669,23 @@ async function moveModel(siteId, delta) {
 
 // --------------------------------------------------------------------- 渲染
 function paintDots() {
-  for (const a of A.ADAPTERS) {
+  for (const a of A.allSites()) {
     const dot = document.getElementById(`dot-${a.id}`);
     if (!dot) continue;
     const on = state.mode === 'single' ? state.singleId === a.id : state.enabled.has(a.id);
+    const singleV2ex = state.mode === 'single' && a.id === 'v2ex';
+    if (singleV2ex) {
+      dot.className = 'model-dot' + (on ? ' live' : '');
+      dot.title = '在当前标签页打开 V2EX 官网';
+      continue;
+    }
     if (a.externalTabPattern) {
       const open = document.getElementById(`open-tab-${a.id}`)?.dataset.open === 'true';
       dot.className = 'model-dot external' + (open ? ' live' : '');
       dot.title = open ? '独立标签页已打开' : '在独立标签页中使用';
       continue;
     }
-    const ready = state.frames.has(a.id);
+    const ready = state.frames.has(a.id) || (a.isCustom && state.loadedFrames.has(a.id));
     dot.className = 'model-dot' + (on ? (ready ? ' live' : ' warn') : '');
     dot.title = !on ? '未启用' : ready ? '已就绪' : '加载中或被拦截';
   }
@@ -816,7 +828,8 @@ function bindModelDrag(item, siteId) {
 }
 
 async function reorderModels(id, target) {
-  if (id === target || !state.visibleModels.has(id) || !state.visibleModels.has(target)) return;
+  const visible = visibleSetForMode();
+  if (id === target || !visible.has(id) || !visible.has(target)) return;
   const from = state.order.indexOf(id);
   const to = state.order.indexOf(target);
   state.order.splice(from, 1);
@@ -832,9 +845,16 @@ function buildCols() {
   if (state.maximized && !single && !state.enabled.has(state.maximized)) state.maximized = null;
 
   // 已存在的列只切换显示/隐藏（打开/关闭），严禁重建或从 DOM 中移除，以保护 iframe 实例不被刷新
-  for (const a of A.ADAPTERS) {
+  for (const a of A.allSites()) {
     const selected = single ? state.singleId === a.id : state.enabled.has(a.id);
     let col = document.getElementById(`col-${a.id}`);
+    if (a.id === 'v2ex') {
+      v2exWorkspace.showPlaceholder(main, single && selected);
+      if (single) {
+        col?.classList.add('col-closed');
+        continue;
+      }
+    }
     if (!col && selected) {
       col = makeCol(a);
       main.append(col);
@@ -1430,6 +1450,15 @@ function makeCol(a) {
     id: `if-${a.id}`,
     allow: a.frameAllow ?? "clipboard-write; microphone 'src'",
   });
+  if (a.isCustom) {
+    frame.name = `askmany:${a.id}`;
+    frame.addEventListener('load', () => {
+      if (!state.frames.has(a.id)) {
+        finishFrameLoad(a.id, true);
+        paintDots();
+      }
+    });
+  }
 
   const fb = el('div', { className: 'fallback' });
   const loginLink = el('a', { textContent: '在新标签页打开 →', href: frame.src, target: '_blank', rel: 'noopener' });
@@ -1440,6 +1469,7 @@ function makeCol(a) {
     reloadBtn.disabled = true;
     const reloadCurrent = state.frames.has(a.id) ? send(a.id, { type: 'reload-frame' }, 1500) : null;
     state.frames.delete(a.id);
+    state.loadedFrames.delete(a.id);
     state.lockedSites.delete(a.id);
     col.classList.remove('blocked', 'judge-analyzing', 'judge-finished');
     setMeta(a.id, '正在刷新…');
@@ -2617,6 +2647,8 @@ function initFooterResize(saved) {
     STORE_GEMINI_URL_KEY,
     STORE_KEY,
     STORE_VISIBLE_KEY,
+    STORE_SINGLE_VISIBLE_KEY,
+    STORE_CUSTOM_SITES_KEY,
     STORE_FORUMS_ADDED,
     STORE_JAVAGUIDE_ADDED,
     STORE_MODE_KEY,
@@ -2636,6 +2668,13 @@ function initFooterResize(saved) {
     STORE_COL_RATIOS_KEY,
   ]);
   const ids = saved[STORE_KEY];
+  const v2exAction = await v2exWorkspace.takeAction();
+  if (v2exAction) {
+    const selection = { [STORE_MODE_KEY]: v2exAction.type === 'multi' ? 'multi' : 'single' };
+    if (v2exAction.type === 'select') selection[STORE_SINGLE_KEY] = v2exAction.id;
+    Object.assign(saved, selection);
+    await chrome.storage.local.set(selection);
+  }
   state.geminiUrl = saved[STORE_GEMINI_URL_KEY] || null;
 
   const savedRatios = saved[STORE_COL_RATIOS_KEY];
@@ -2643,8 +2682,9 @@ function initFooterResize(saved) {
     state.colRatios = { ...savedRatios };
   }
 
+  state.customSites = A.setCustomSites(saved[STORE_CUSTOM_SITES_KEY]);
   const savedOrder = saved[STORE_ORDER_KEY];
-  const allIds = A.ADAPTERS.map((a) => a.id);
+  const allIds = A.allSites().map((a) => a.id);
   if (Array.isArray(savedOrder) && savedOrder.length) {
     state.order = [
       ...savedOrder.filter((id) => allIds.includes(id)),
@@ -2655,21 +2695,35 @@ function initFooterResize(saved) {
   }
   const savedVisible = saved[STORE_VISIBLE_KEY];
   state.visibleModels = new Set(state.order.filter(id => !Array.isArray(savedVisible) || savedVisible.includes(id)));
+  const savedSingleVisible = saved[STORE_SINGLE_VISIBLE_KEY];
+  state.singleVisibleModels = new Set(
+    Array.isArray(savedSingleVisible)
+      ? state.order.filter(id => savedSingleVisible.includes(id))
+      : state.visibleModels
+  );
   if (!saved[STORE_FORUMS_ADDED] || !saved[STORE_JAVAGUIDE_ADDED]) {
     if (!saved[STORE_FORUMS_ADDED]) {
       state.visibleModels.add('v2ex');
       state.visibleModels.add('nodeseek');
+      state.singleVisibleModels.add('v2ex');
+      state.singleVisibleModels.add('nodeseek');
     }
-    if (!saved[STORE_JAVAGUIDE_ADDED]) state.visibleModels.add('javaguide');
+    if (!saved[STORE_JAVAGUIDE_ADDED]) {
+      state.visibleModels.add('javaguide');
+      state.singleVisibleModels.add('javaguide');
+    }
     await chrome.storage.local.set({
       [STORE_FORUMS_ADDED]: true, [STORE_JAVAGUIDE_ADDED]: true,
       [STORE_VISIBLE_KEY]: [...state.visibleModels],
+      [STORE_SINGLE_VISIBLE_KEY]: [...state.singleVisibleModels],
     });
   }
   state.enabled = multiModelSelection(Array.isArray(ids) ? ids : ['chatgpt', 'deepseek']);
   state.mode = saved[STORE_MODE_KEY] === 'single' ? 'single' : 'multi';
-  state.singleId = state.visibleModels.has(saved[STORE_SINGLE_KEY]) ? saved[STORE_SINGLE_KEY] :
-    state.order.find(id => state.enabled.has(id)) || state.order.find(id => state.visibleModels.has(id)) || null;
+  state.singleId = state.singleVisibleModels.has(saved[STORE_SINGLE_KEY])
+    ? saved[STORE_SINGLE_KEY]
+    : state.order.find(id => state.enabled.has(id) && state.singleVisibleModels.has(id)) ||
+      visibleWorkspaceIds('single')[0] || null;
   state.sidebarCollapsed = saved[STORE_SIDEBAR_COLLAPSED_KEY] === true;
 
   // 恢复裁判模型与自动派发设置
@@ -2766,4 +2820,5 @@ function initFooterResize(saved) {
   initSectionVisibility('layoutBar', STORE_LAYOUT_BAR_HIDDEN_KEY, saved);
   initFooterResize(saved);
   initSectionVisibility('inputArea', STORE_INPUT_AREA_HIDDEN_KEY, saved);
+  if (v2exAction?.type === 'settings') openModelSettings();
 })();

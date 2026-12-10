@@ -135,17 +135,66 @@
 .settings-title h2 { font-size: 21px; margin: 0; }
 .settings-title button { background: none; border: 0; color: #68778c; font-size: 22px; cursor: pointer; }
 #modelSettings p { color: #68778c; font-size: 13px; margin: 6px 0 14px; }
+.custom-site-creator {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+.custom-site-creator[hidden] { display: none; }
+.custom-site-inputs {
+  display: grid;
+  grid-template-columns: minmax(120px, 160px) 1fr auto;
+  gap: 8px;
+  align-items: center;
+}
+.custom-site-inputs input {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #ced7e3;
+  border-radius: 7px;
+  font: inherit;
+  font-size: 13px;
+  background: #fff;
+}
+.custom-site-inputs button {
+  padding: 8px 12px;
+  border-radius: 7px;
+  white-space: nowrap;
+  font-size: 13px;
+}
+#modelSettings .custom-site-error {
+  margin: 6px 0 0;
+  color: #dc2626;
+  font-size: 12px;
+}
+#modelSettings .custom-site-error[hidden] { display: none; }
 #modelSearch { width: 100%; padding: 9px 12px; border: 1px solid #ced7e3; border-radius: 7px; font: inherit; }
 .settings-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin: 14px 0; }
 .settings-groups section { min-width: 0; }
 .settings-groups h3 { margin: 0 0 6px; font-size: 13px; }
 .settings-groups h3 span { color: #64748b; font-size: 11px; }
 #shownModels, #hiddenModels { height: min(340px, 39vh); overflow-y: auto; }
+.model-picker-row { display: flex; align-items: center; gap: 4px; }
 .model-picker {
-  width: 100%; display: flex; align-items: center; gap: 8px; padding: 8px;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px;
   border: 0; border-radius: 7px; color: #27364b; background: transparent; text-align: left;
 }
 .model-picker:is(:hover, :focus-visible) { background: #eff3fa; }
+.model-delete {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.model-delete:is(:hover, :focus-visible) { background: #fee2e2; color: #dc2626; }
 .model-picker .model-badge { min-width: 32px; text-align: center; }
 .model-picker small { display: block; color: #64748b; overflow-wrap: anywhere; }
 .model-picker .toggle { flex: none; margin-left: auto; width: 27px; height: 16px; border-radius: 10px; padding: 2px; background: #bfc9d9; }

@@ -2,13 +2,14 @@ let pendingNativeOpen = Promise.resolve();
 const lastExternalTabs = new Map();
 
 function switchSinglePage(id) {
-  if (!state.visibleModels.has(id)) return;
+  if (!visibleSetForMode('single').has(id)) return;
   state.singleId = id;
   if (state.maximized) state.maximized = id;
   chrome.storage.local.set({ [STORE_SINGLE_KEY]: id });
   buildCols();
+  if (id === 'v2ex') return v2exWorkspace.open();
   const site = A.byId(id);
-  if (site.externalTabPattern) return openNativeSite(site);
+  if (site?.externalTabPattern) return openNativeSite(site);
 }
 
 function matchesExternalSite(site, tab) {
@@ -72,7 +73,7 @@ async function refreshExternalStatus() {
   if (document.hidden) return;
   const panel = await chrome.tabs.getCurrent();
   if (!panel) return;
-  await Promise.all(A.ADAPTERS.filter(site => site.externalTabPattern).map(async site => {
+  await Promise.all(A.allSites().filter(site => site.externalTabPattern).map(async site => {
     const action = document.getElementById('open-tab-' + site.id);
     if (action) action.dataset.open = String(Boolean(await findExternalTab(site, panel)));
   }));
@@ -83,10 +84,16 @@ function setWorkspaceMode(mode) {
   if (state.mode === mode) return;
   state.mode = mode;
   state.maximized = null;
-  if (mode === 'single') stopMultiWork();
+  if (mode === 'single') {
+    stopMultiWork();
+    if (typeof visibleSetForMode === 'function' && !visibleSetForMode('single').has(state.singleId)) {
+      state.singleId = visibleWorkspaceIds('single')[0] || null;
+    }
+  }
   chrome.storage.local.set({ [STORE_MODE_KEY]: mode });
   buildHeader();
   buildCols();
+  if (mode === 'single' && state.singleId === 'v2ex') v2exWorkspace.open();
 }
 
 function setSwitcherOpen(open) {
@@ -165,12 +172,17 @@ function bindPageSwitcher(savedPosition) {
   });
 }
 
+function visibleSetForMode(mode = state.mode) {
+  return mode === 'single' ? state.singleVisibleModels : state.visibleModels;
+}
+
 function workspaceModelIds(mode = state.mode) {
-  return state.order.filter(id => mode === 'single' || !A.byId(id).singleOnly);
+  return state.order.filter(id => mode === 'single' || !A.byId(id)?.singleOnly);
 }
 
 function visibleWorkspaceIds(mode = state.mode) {
-  return workspaceModelIds(mode).filter(id => state.visibleModels.has(id));
+  const visible = visibleSetForMode(mode);
+  return workspaceModelIds(mode).filter(id => visible.has(id));
 }
 
 function switchableModelIds() {
@@ -208,6 +220,13 @@ function updateWorkspaceChrome() {
   $('#singleMode').setAttribute('aria-pressed', String(single));
   $('#multiMode').setAttribute('aria-pressed', String(!single));
   $('#sidebar').classList.toggle('collapsed', !single && state.sidebarCollapsed);
+  const sidebarTitle = $('#sidebarTitle');
+  if (sidebarTitle) sidebarTitle.textContent = single ? '单问网页' : '参与模型';
+  const manageBtn = $('#manageModels');
+  if (manageBtn) {
+    manageBtn.textContent = single ? '配置/新增' : '管理';
+    manageBtn.title = single ? '配置单问嵌入网页与新增自定义链接' : '管理多问参与模型';
+  }
   $('#pageSwitcher').hidden = !state.maximized;
   $('#emptyWorkspace').hidden = visibleWorkspaceIds().length !== 0;
   $('#focusWorkspace').disabled = single ? !state.singleId : !state.enabled.size;
@@ -246,58 +265,172 @@ function updateWorkspaceChrome() {
 
 function openModelSettings() {
   const dialog = $('#modelSettings');
-  const ids = workspaceModelIds();
-  const draft = new Set(state.visibleModels);
+  const single = state.mode === 'single';
+  let draftCustomSites = state.customSites.map(s => ({ ...s }));
+  let draftOrder = [...state.order];
+  const draft = new Set(visibleSetForMode());
   const search = $('#modelSearch');
+  const creator = $('#customSiteCreator');
+  const nameInput = $('#customSiteName');
+  const urlInput = $('#customSiteUrl');
+  const addBtn = $('#addCustomSite');
+  const errorEl = $('#customSiteError');
+
   search.value = '';
+  if (nameInput) nameInput.value = '';
+  if (urlInput) urlInput.value = '';
+  if (errorEl) {
+    errorEl.textContent = '';
+    errorEl.hidden = true;
+  }
+
+  $('#modelSettingsTitle').textContent = single ? '配置单问嵌入网页' : '管理参与模型';
+  $('#modelSettingsDesc').textContent = single
+    ? '勾选要在「单问」左侧栏显示的网页，或新增自定义嵌入链接（自动解除嵌入限制）。'
+    : '选择要在工作台左侧显示的模型。';
+  search.placeholder = single ? '搜索网页名称或网址' : '搜索模型名称';
+  if (creator) creator.hidden = !single;
+
+  const resolveDraftSite = (id) => draftCustomSites.find(s => s.id === id) || A.byId(id);
+  const draftIds = () => draftOrder.filter(id => single || !resolveDraftSite(id)?.singleOnly);
+
+  function setCreatorError(message) {
+    if (!errorEl) return;
+    errorEl.textContent = message || '';
+    errorEl.hidden = !message;
+  }
+
+  function addCustomSiteFromInputs() {
+    setCreatorError('');
+    try {
+      const parsed = A.parseCustomUrl(urlInput.value);
+      const name = nameInput.value.trim() || parsed.defaultName;
+      const id = 'custom_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const site = A.normalizeCustomSite({ id, name, url: parsed.url });
+      if (!site) throw new Error('创建网页配置失败');
+      draftCustomSites.push(site);
+      draftOrder.push(site.id);
+      draft.add(site.id);
+      nameInput.value = '';
+      urlInput.value = '';
+      render();
+      document.getElementById('pick-' + site.id)?.scrollIntoView({ block: 'nearest' });
+      urlInput.focus();
+    } catch (error) {
+      setCreatorError(error.message);
+      urlInput.focus();
+    }
+  }
+
+  if (addBtn) addBtn.onclick = addCustomSiteFromInputs;
+  for (const input of [nameInput, urlInput]) {
+    if (!input) continue;
+    input.onkeydown = (event) => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        addCustomSiteFromInputs();
+      }
+    };
+  }
+
   function render() {
     const query = search.value.trim().toLowerCase();
     const shown = $('#shownModels'), hidden = $('#hiddenModels');
     shown.replaceChildren();
     hidden.replaceChildren();
+    const ids = draftIds();
     const shownCount = ids.filter(id => draft.has(id)).length;
     $('#shownCount').textContent = shownCount;
     $('#hiddenCount').textContent = ids.length - shownCount;
     for (const id of ids) {
-      const site = A.byId(id);
-      const host = new URL(site.url).hostname;
-      if (!(site.name + ' ' + host).toLowerCase().includes(query)) continue;
+      const site = resolveDraftSite(id);
+      if (!site) continue;
+      const host = site.hostname || new URL(site.url).hostname;
+      if (!(site.name + ' ' + host + ' ' + site.url).toLowerCase().includes(query)) continue;
       const on = draft.has(id);
+      const row = el('div', { className: 'model-picker-row' });
       const button = el('button', { className: 'model-picker', type: 'button', id: 'pick-' + id });
       button.setAttribute('role', 'switch');
       button.setAttribute('aria-label', site.name);
       button.setAttribute('aria-checked', String(on));
       const name = el('span', { textContent: site.name });
-      name.append(el('small', { textContent: host }));
+      name.append(el('small', { textContent: site.isCustom ? site.url : host }));
       button.append(modelBadge(site), name, el('span', { className: 'toggle' }));
       button.onclick = () => {
         if (on) draft.delete(id);
         else draft.add(id);
         render();
-        document.getElementById('pick-' + id).focus({ preventScroll: true });
+        document.getElementById('pick-' + id)?.focus({ preventScroll: true });
       };
-      (on ? shown : hidden).append(button);
+      row.append(button);
+      if (single && site.isCustom) {
+        const delBtn = el('button', {
+          className: 'model-delete',
+          type: 'button',
+          textContent: '×',
+          title: '删除 ' + site.name,
+        });
+        delBtn.setAttribute('aria-label', '删除 ' + site.name);
+        delBtn.onclick = () => {
+          draftCustomSites = draftCustomSites.filter(item => item.id !== id);
+          draftOrder = draftOrder.filter(itemId => itemId !== id);
+          draft.delete(id);
+          render();
+        };
+        row.append(delBtn);
+      }
+      (on ? shown : hidden).append(row);
     }
     for (const group of [shown, hidden]) {
-      if (!group.children.length) group.append(el('p', { textContent: query ? '没有匹配的模型' : '暂无模型' }));
+      if (!group.children.length) group.append(el('p', { textContent: query ? '没有匹配的网页' : '暂无项目' }));
     }
   }
   search.oninput = render;
-  $('#saveModels').onclick = () => {
-    state.visibleModels = draft;
-    state.enabled = new Set([...state.enabled].filter(id => draft.has(id)));
-    if (!draft.has(state.singleId)) state.singleId = state.order.find(id => draft.has(id)) || null;
-    if (!draft.has(state.maximized)) state.maximized = null;
-    chrome.storage.local.set({
-      [STORE_VISIBLE_KEY]: [...draft], [STORE_KEY]: [...state.enabled], [STORE_SINGLE_KEY]: state.singleId,
+  $('#saveModels').onclick = async () => {
+    const previousCustomIds = new Set(state.customSites.map(s => s.id));
+    state.customSites = A.setCustomSites(draftCustomSites);
+    const activeCustomIds = new Set(state.customSites.map(s => s.id));
+    for (const oldId of previousCustomIds) {
+      if (activeCustomIds.has(oldId)) continue;
+      document.getElementById('col-' + oldId)?.remove();
+      clearTimeout(frameLoadTimers.get(oldId));
+      frameLoadTimers.delete(oldId);
+      state.frames.delete(oldId);
+      state.loadedFrames.delete(oldId);
+      state.lockedSites.delete(oldId);
+      delete state.colRatios[oldId];
+    }
+    state.order = draftOrder.filter(id => Boolean(A.byId(id)));
+
+    if (single) {
+      state.singleVisibleModels = draft;
+      if (!draft.has(state.singleId)) state.singleId = state.order.find(id => draft.has(id)) || null;
+      if (state.maximized && !draft.has(state.maximized)) state.maximized = null;
+    } else {
+      state.visibleModels = draft;
+      state.enabled = multiModelSelection(state.enabled);
+      if (state.judgeId && !state.enabled.has(state.judgeId)) setJudge(null);
+      if (state.maximized && !draft.has(state.maximized)) state.maximized = null;
+    }
+
+    const serializedCustom = state.customSites.map(({ id, name, url }) => ({ id, name, url }));
+    await chrome.storage.local.set({
+      [STORE_CUSTOM_SITES_KEY]: serializedCustom,
+      [STORE_SINGLE_VISIBLE_KEY]: [...state.singleVisibleModels],
+      [STORE_VISIBLE_KEY]: [...state.visibleModels],
+      [STORE_KEY]: [...state.enabled],
+      [STORE_SINGLE_KEY]: state.singleId,
+      [STORE_ORDER_KEY]: state.order,
     });
+    await chrome.runtime.sendMessage({ type: 'sync-custom-sites' }).catch(() => {});
     dialog.close();
     buildHeader();
     buildCols();
   };
   render();
   dialog.showModal();
-  search.focus();
+  if (single && urlInput) urlInput.focus();
+  else search.focus();
 }
 
 function bindWorkspace(switcherPosition) {
@@ -310,6 +443,7 @@ function bindWorkspace(switcherPosition) {
     if (id) {
       toggleMaximize(id);
       const site = A.byId(id);
+      if (state.maximized && state.mode === 'single' && id === 'v2ex') v2exWorkspace.open();
       if (state.maximized && site.externalTabPattern) openNativeSite(site);
     }
   };

@@ -879,13 +879,94 @@
     },
   ];
 
-  const bySite = (hostname) => ADAPTERS.find((a) => a.host.test(hostname)) || null;
-  const byId = (id) => ADAPTERS.find((a) => a.id === id) || null;
+  let customAdapters = [];
+
+  const escapeRegExp = (str) => String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  function parseCustomUrl(input) {
+    const raw = String(input || '').trim();
+    if (!raw) throw new Error('请输入网页链接');
+    if (/^(?:javascript|data|vbscript|file|chrome|chrome-extension|about|blob):/i.test(raw)) {
+      throw new Error('仅支持 http 或 https 链接');
+    }
+    const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+    const candidate = hasScheme
+      ? raw
+      : `${/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(raw) ? 'http' : 'https'}://${raw}`;
+    let parsed;
+    try {
+      parsed = new URL(candidate);
+    } catch {
+      throw new Error('请输入有效的网页链接');
+    }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      throw new Error('仅支持 http 或 https 链接');
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    const defaultName = hostname.replace(/^www\./i, '') || hostname;
+    return { url: parsed.href, hostname, defaultName };
+  }
+
+  function normalizeCustomSite(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    try {
+      const parsed = parseCustomUrl(raw.url);
+      const id = String(raw.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      if (!id) return null;
+      const name = String(raw.name || '').trim() || parsed.defaultName;
+      const isIpOrLocal = parsed.hostname === 'localhost' || /^\d+(?:\.\d+){3}$/.test(parsed.hostname) || parsed.hostname.includes(':');
+      const apex = isIpOrLocal ? parsed.hostname : parsed.defaultName;
+      return {
+        id,
+        name,
+        url: parsed.url,
+        hostname: parsed.hostname,
+        host: isIpOrLocal
+          ? new RegExp(`^${escapeRegExp(parsed.hostname)}$`, 'i')
+          : new RegExp(`(?:^|\\.)${escapeRegExp(apex)}$`, 'i'),
+        manualOnly: true,
+        singleOnly: true,
+        isCustom: true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function setCustomSites(list) {
+    const next = [];
+    const seen = new Set(ADAPTERS.map((a) => a.id));
+    if (Array.isArray(list)) {
+      for (const item of list) {
+        const site = normalizeCustomSite(item);
+        if (!site || seen.has(site.id)) continue;
+        seen.add(site.id);
+        next.push(site);
+      }
+    }
+    customAdapters = next;
+    return [...customAdapters];
+  }
+
+  const customSites = () => [...customAdapters];
+  const allSites = () => [...ADAPTERS, ...customAdapters];
+  const byId = (id) => ADAPTERS.find((a) => a.id === id) || customAdapters.find((a) => a.id === id) || null;
+  const bySite = (hostname, options = {}) => {
+    const windowName = typeof options?.windowName === 'string' ? options.windowName : '';
+    if (windowName.startsWith('askmany:')) {
+      const namedSite = byId(windowName.slice('askmany:'.length));
+      if (namedSite?.isCustom) return namedSite;
+    }
+    return ADAPTERS.find((a) => a.host.test(hostname)) ||
+      customAdapters.find((a) => a.hostname === String(hostname || '').toLowerCase()) ||
+      customAdapters.find((a) => a.host.test(hostname)) ||
+      null;
+  };
 
   // 工作台和内嵌页面共用。按键盘位置识别，Shift 不会把数字键变成标点。
   function modelShortcutNumber(event) {
     if (!event.isTrusted || event.defaultPrevented || event.isComposing || event.repeat ||
-        !event.altKey || event.ctrlKey || event.metaKey || !/^Digit[0-9]$/.test(event.code)) return 0;
+        !event.altKey || event.ctrlKey || event.metaKey || !/^(?:Digit|Numpad)[0-9]$/.test(event.code)) return 0;
     const number = Number(event.code.slice(-1)) || 10;
     return event.shiftKey ? number + 10 : number;
   }
@@ -1642,7 +1723,8 @@ ${blocks}
   }
 
   root.AskManyAdapters = {
-    ADAPTERS, bySite, byId, modelShortcutNumber,
+    ADAPTERS, allSites, customSites, setCustomSites, parseCustomUrl, normalizeCustomSite,
+    bySite, byId, modelShortcutNumber,
     fillInput, fillInputVerified, normText, sendable, waitSendable, submit, submitVerified, pressEnter,
     attachFiles, waitForUploads, base64ToFile, countChips, pasteFiles, setFileInput,
     answerSnapshot, latestAnswer, answerCount, answerDiagnostics, waitForStableAnswer, buildComparePrompt,

@@ -1686,7 +1686,7 @@
     <button id="multiMode" type="button">多问</button>
   </nav>
   <div class="sidebar-header">
-    <div class="sidebar-title">参与模型</div>
+    <div class="sidebar-title" id="sidebarTitle">参与模型</div>
     <div class="sidebar-actions">
       <button class="sidebar-btn" id="manageModels">管理</button>
       <button class="sidebar-btn" id="btnSelectAll" title="全选所有模型">全选</button>
@@ -1830,7 +1830,15 @@
 <dialog id="modelSettings" aria-labelledby="modelSettingsTitle">
   <form method="dialog">
     <div class="settings-title"><h2 id="modelSettingsTitle">管理参与模型</h2><button value="cancel" aria-label="关闭">×</button></div>
-    <p>选择要在工作台左侧显示的模型。</p>
+    <p id="modelSettingsDesc">选择要在工作台左侧显示的模型。</p>
+    <div id="customSiteCreator" class="custom-site-creator" hidden>
+      <div class="custom-site-inputs">
+        <input id="customSiteName" type="text" aria-label="网页名称" placeholder="名称（可选，默认域名）">
+        <input id="customSiteUrl" type="url" aria-label="网页链接" placeholder="输入网页链接，如 https://linux.do 或 example.com">
+        <button type="button" class="primary" id="addCustomSite">+ 新增网页</button>
+      </div>
+      <p id="customSiteError" class="custom-site-error" role="alert" hidden></p>
+    </div>
     <input id="modelSearch" type="search" aria-label="搜索模型" placeholder="搜索模型名称">
     <div class="settings-groups">
       <section><h3>已显示 <span id="shownCount"></span></h3><div id="shownModels"></div></section>
@@ -1906,6 +1914,7 @@
 
 <script src="adapters.js?v=1.2.8"></script>
 <script src="workspace.js"></script>
+<script src="v2ex-workspace.js"></script>
 <script src="panel.js?v=1.2.8"></script>
 </body>
 </html>
