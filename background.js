@@ -30,32 +30,42 @@ const STRIP_HEADERS = [
 const BUILTIN_SW_DOMAINS = ['nodeseek.com'];
 
 const panelUrl = () => chrome.runtime.getURL('panel.html');
-const v2exKey = tabId => 'askmany:v2ex:' + tabId;
+const sameTabKey = tabId => 'askmany:same-tab:' + tabId;
 
-function isV2exUrl(value) {
+function sameTabSiteId(value) {
   try {
     const url = new URL(value);
-    return url.protocol === 'https:' && /(^|\.)v2ex\.com$/.test(url.hostname) && !url.username && !url.password;
-  } catch { return false; }
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    return url.hostname.match(/(?:^|\.)(v2ex|nodeseek)\.com$/)?.[1] ?? null;
+  } catch { return null; }
 }
 
-async function v2exNavigation(msg, sender) {
-  if (sender.frameId !== 0 || !sender.tab || !isV2exUrl(sender.url)) return null;
-  const key = v2exKey(sender.tab.id);
+async function sameTabNavigation(msg, sender) {
+  const siteId = sameTabSiteId(sender.url);
+  if (sender.frameId !== 0 || !sender.tab || !siteId) return null;
+  const key = sameTabKey(sender.tab.id);
   const record = (await chrome.storage.session.get(key))[key];
-  if (!record) return null;
-  if (msg.type === 'v2ex-sidebar-ready') {
-    if (!record.restore) return { sites: record.sites };
-    await chrome.storage.session.set({ [key]: { ...record, restore: false } });
-    return { sites: record.sites, url: record.url, y: record.y };
+  if (!record || record.action) return null;
+  if (msg.type === 'same-tab-sidebar-ready') {
+    const sidebar = { siteId, sites: record.sites };
+    if (record.restoreSiteId !== siteId) return sidebar;
+    await chrome.storage.session.set({ [key]: { ...record, restoreSiteId: null } });
+    return { ...sidebar, ...record.bookmarks[siteId] };
   }
   const action = msg.action;
   const valid = action?.type === 'multi' || action?.type === 'settings' ||
-    (action?.type === 'select' && action.id !== 'v2ex' && record.sites.some(site => site.id === action.id));
-  if (!valid || !isV2exUrl(msg.url) || new URL(msg.url).origin !== new URL(sender.url).origin) return null;
+    (action?.type === 'select' && action.id !== siteId && record.sites.some(site => site.id === action.id));
+  if (!valid || sameTabSiteId(msg.url) !== siteId || new URL(msg.url).origin !== new URL(sender.url).origin) return null;
   const y = Number.isFinite(msg.y) ? Math.max(0, msg.y) : 0;
-  await chrome.storage.session.set({ [key]: { ...record, url: msg.url, y, action, restore: false } });
-  await chrome.tabs.update(sender.tab.id, { url: panelUrl() });
+  const bookmarks = { ...record.bookmarks, [siteId]: { url: msg.url, y } };
+  const session = { ...record, bookmarks, restoreSiteId: null };
+  await chrome.storage.session.set({ [key]: { ...session, action } });
+  try {
+    await chrome.tabs.update(sender.tab.id, { url: panelUrl() });
+  } catch (error) {
+    await chrome.storage.session.set({ [key]: session });
+    throw error;
+  }
   return { ok: true };
 }
 
@@ -238,7 +248,7 @@ chrome.action.onClicked.addListener(() => {
 
 // 面板关掉或导航离开就撤销规则，不留敞口。
 chrome.tabs.onRemoved.addListener(async (tabId) => {
-  await chrome.storage.session.remove(v2exKey(tabId));
+  await chrome.storage.session.remove(sameTabKey(tabId));
   await chrome.storage.session.remove(`${ACCOUNT_SWITCH_PREFIX}${tabId}`);
   const rules = await chrome.declarativeNetRequest.getSessionRules();
   const rule = rules.find((r) => r.id === RULE_ID);
@@ -247,7 +257,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
 
 chrome.tabs.onUpdated.addListener(async (tabId, info) => {
   if (!info.url) return;
-  if (info.url !== panelUrl() && !isV2exUrl(info.url)) await chrome.storage.session.remove(v2exKey(tabId));
+  if (info.url !== panelUrl() && !sameTabSiteId(info.url)) await chrome.storage.session.remove(sameTabKey(tabId));
   const rules = await chrome.declarativeNetRequest.getSessionRules();
   const rule = rules.find((r) => r.id === RULE_ID);
   if (!rule || !rule.condition.tabIds?.includes(tabId)) return;
@@ -271,8 +281,8 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
 // 面板向各 iframe 转发指令：iframe 里跑的是 content script，
 // 用 frameId 精确投递，避免广播到无关 frame。
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
-  if (msg?.type === 'v2ex-sidebar-ready' || msg?.type === 'v2ex-return') {
-    v2exNavigation(msg, sender).then(respond).catch(error => respond({ error: error.message }));
+  if (msg?.type === 'same-tab-sidebar-ready' || msg?.type === 'same-tab-return') {
+    sameTabNavigation(msg, sender).then(respond).catch(error => respond({ error: error.message }));
     return true;
   }
   if (msg?.type === 'open-gemini-account') {

@@ -1,6 +1,7 @@
 (() => {
   let switching = false;
   let sites = [];
+  let currentSiteId;
   let host, layout, list;
   const width = 'min(216px, 34vw)';
 
@@ -38,7 +39,7 @@
   }
 
   function mount() {
-    host = element('askmany-v2ex-sidebar');
+    host = element('askmany-site-sidebar');
     const shadow = host.attachShadow({ mode: 'closed' });
     const style = element('style');
     style.textContent = `
@@ -99,34 +100,35 @@
     window.addEventListener('keydown', shortcut, true);
   }
 
-  function render(models) {
+  function render(models, siteId) {
     if (!models.length) { remove(); return; }
     if (!host) mount();
     sites = models;
+    currentSiteId = siteId;
     list.replaceChildren(...sites.map(site => {
       const row = button('', { type: 'select', id: site.id }, 'item');
       const badge = element('span', site.badge, 'badge');
       badge.style.color = site.color;
       row.title = [site.name, site.shortcut].filter(Boolean).join(' · ');
       row.append(badge, element('span', site.name, 'name'), element('kbd', site.shortcut));
-      if (site.id === 'v2ex') row.setAttribute('aria-current', 'page');
+      if (site.id === siteId) row.setAttribute('aria-current', 'page');
       return row;
     }));
   }
 
   async function switchTo(action) {
-    if (switching || (action.type === 'select' && action.id === 'v2ex')) return;
+    if (switching || (action.type === 'select' && action.id === currentSiteId)) return;
     switching = true;
     try {
-      await chrome.runtime.sendMessage({ type: 'v2ex-return', action, url: location.href, y: scrollY });
+      await chrome.runtime.sendMessage({ type: 'same-tab-return', action, url: location.href, y: scrollY });
     } finally {
       switching = false;
     }
   }
 
   async function announce() {
-    const result = await chrome.runtime.sendMessage({ type: 'v2ex-sidebar-ready' }).catch(() => null);
-    render(result?.sites || []);
+    const result = await chrome.runtime.sendMessage({ type: 'same-tab-sidebar-ready' }).catch(() => null);
+    render(result?.sites || [], result?.siteId);
     if (result?.url === location.href && Number.isFinite(result.y)) {
       // 等布局和主题资源加载后再恢复，避免帖子自带的回复锚点覆盖阅读位置。
       if (document.readyState !== 'complete') {

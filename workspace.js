@@ -7,8 +7,8 @@ function switchSinglePage(id) {
   if (state.maximized) state.maximized = id;
   chrome.storage.local.set({ [STORE_SINGLE_KEY]: id });
   buildCols();
-  if (id === 'v2ex') return v2exWorkspace.open();
   const site = A.byId(id);
+  if (site?.singleInSameTab) return sameTabWorkspace.open(site);
   if (site?.externalTabPattern) return openNativeSite(site);
 }
 
@@ -93,7 +93,8 @@ function setWorkspaceMode(mode) {
   chrome.storage.local.set({ [STORE_MODE_KEY]: mode });
   buildHeader();
   buildCols();
-  if (mode === 'single' && state.singleId === 'v2ex') v2exWorkspace.open();
+  const site = A.byId(state.singleId);
+  if (mode === 'single' && site?.singleInSameTab) sameTabWorkspace.open(site);
 }
 
 function setSwitcherOpen(open) {
@@ -443,7 +444,7 @@ function bindWorkspace(switcherPosition) {
     if (id) {
       toggleMaximize(id);
       const site = A.byId(id);
-      if (state.maximized && state.mode === 'single' && id === 'v2ex') v2exWorkspace.open();
+      if (state.maximized && state.mode === 'single' && site.singleInSameTab) sameTabWorkspace.open(site);
       if (state.maximized && site.externalTabPattern) openNativeSite(site);
     }
   };

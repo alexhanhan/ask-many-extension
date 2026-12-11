@@ -859,6 +859,7 @@
       url: 'https://www.v2ex.com/',
       host: /(^|\.)v2ex\.com$/,
       manualOnly: true,
+      singleInSameTab: true,
     },
     {
       id: 'nodeseek',
@@ -866,6 +867,7 @@
       url: 'https://www.nodeseek.com/',
       host: /(^|\.)nodeseek\.com$/,
       manualOnly: true,
+      singleInSameTab: true,
       onFrameReady: setupNodeseekTheme,
     },
     {

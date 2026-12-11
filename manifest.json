@@ -86,8 +86,8 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://*.v2ex.com/*"],
-      "js": ["v2ex-sidebar.js"],
+      "matches": ["https://*.v2ex.com/*", "https://*.nodeseek.com/*"],
+      "js": ["same-tab-sidebar.js"],
       "run_at": "document_idle"
     }
   ],

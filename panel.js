@@ -673,10 +673,9 @@ function paintDots() {
     const dot = document.getElementById(`dot-${a.id}`);
     if (!dot) continue;
     const on = state.mode === 'single' ? state.singleId === a.id : state.enabled.has(a.id);
-    const singleV2ex = state.mode === 'single' && a.id === 'v2ex';
-    if (singleV2ex) {
+    if (state.mode === 'single' && a.singleInSameTab) {
       dot.className = 'model-dot' + (on ? ' live' : '');
-      dot.title = '在当前标签页打开 V2EX 官网';
+      dot.title = '在当前标签页打开 ' + a.name + ' 官网';
       continue;
     }
     if (a.externalTabPattern) {
@@ -848,8 +847,8 @@ function buildCols() {
   for (const a of A.allSites()) {
     const selected = single ? state.singleId === a.id : state.enabled.has(a.id);
     let col = document.getElementById(`col-${a.id}`);
-    if (a.id === 'v2ex') {
-      v2exWorkspace.showPlaceholder(main, single && selected);
+    if (a.singleInSameTab) {
+      sameTabWorkspace.showPlaceholder(main, a, single && selected);
       if (single) {
         col?.classList.add('col-closed');
         continue;
@@ -2668,10 +2667,10 @@ function initFooterResize(saved) {
     STORE_COL_RATIOS_KEY,
   ]);
   const ids = saved[STORE_KEY];
-  const v2exAction = await v2exWorkspace.takeAction();
-  if (v2exAction) {
-    const selection = { [STORE_MODE_KEY]: v2exAction.type === 'multi' ? 'multi' : 'single' };
-    if (v2exAction.type === 'select') selection[STORE_SINGLE_KEY] = v2exAction.id;
+  const sameTabAction = await sameTabWorkspace.takeAction();
+  if (sameTabAction) {
+    const selection = { [STORE_MODE_KEY]: sameTabAction.type === 'multi' ? 'multi' : 'single' };
+    if (sameTabAction.type === 'select') selection[STORE_SINGLE_KEY] = sameTabAction.id;
     Object.assign(saved, selection);
     await chrome.storage.local.set(selection);
   }
@@ -2820,5 +2819,9 @@ function initFooterResize(saved) {
   initSectionVisibility('layoutBar', STORE_LAYOUT_BAR_HIDDEN_KEY, saved);
   initFooterResize(saved);
   initSectionVisibility('inputArea', STORE_INPUT_AREA_HIDDEN_KEY, saved);
-  if (v2exAction?.type === 'settings') openModelSettings();
+  if (sameTabAction?.type === 'settings') openModelSettings();
+  if (sameTabAction?.type === 'select' && state.singleId === sameTabAction.id) {
+    const site = A.byId(state.singleId);
+    if (site?.singleInSameTab) sameTabWorkspace.open(site);
+  }
 })();
