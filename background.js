@@ -57,7 +57,9 @@ async function sameTabNavigation(msg, sender) {
     (action?.type === 'select' && action.id !== siteId && record.sites.some(site => site.id === action.id));
   if (!valid || sameTabSiteId(msg.url) !== siteId || new URL(msg.url).origin !== new URL(sender.url).origin) return null;
   const y = Number.isFinite(msg.y) ? Math.max(0, msg.y) : 0;
-  const bookmarks = { ...record.bookmarks, [siteId]: { url: msg.url, y } };
+  const bookmark = { url: msg.url, y };
+  if (siteId === 'nodeseek' && (msg.theme === 'dark' || msg.theme === 'light')) bookmark.theme = msg.theme;
+  const bookmarks = { ...record.bookmarks, [siteId]: bookmark };
   const session = { ...record, bookmarks, restoreSiteId: null };
   await chrome.storage.session.set({ [key]: { ...session, action } });
   try {
