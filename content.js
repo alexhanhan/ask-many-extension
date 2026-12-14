@@ -39,6 +39,31 @@
   }
   if (!isDirectChildFrame) return;
 
+  // Polish 的帖子预览是独立的同源文档，不应当作为工作台的站点 iframe 注册。
+  if (syncSite?.id === 'v2ex' && window.frameElement?.matches('iframe.v2p-topic-preview-frame')) {
+    const outer = window.frameElement.ownerDocument;
+    const source = outer.getElementById('Wrapper');
+    const preview = document.getElementById('Wrapper');
+    if (!outer.querySelector('askmany-site-sidebar') || !source || !preview) return;
+
+    // 两个文档的 Polish 初始化顺序不固定，预览始终跟随外层实际显示的主题。
+    function syncPreviewTheme() {
+      const dark = source.classList.contains('Night');
+      if (preview.classList.contains('Night') !== dark) preview.classList.toggle('Night', dark);
+    }
+    const observer = new MutationObserver(syncPreviewTheme);
+    function watchTheme() {
+      const options = { attributes: true, attributeFilter: ['class'] };
+      observer.observe(source, options);
+      observer.observe(preview, options);
+      syncPreviewTheme();
+    }
+    window.addEventListener('pagehide', () => observer.disconnect());
+    window.addEventListener('pageshow', event => { if (event.persisted) watchTheme(); });
+    watchTheme();
+    return;
+  }
+
   function initSiteFrame(site) {
     let preparedSite = site;
     let prepareSequence = 0;

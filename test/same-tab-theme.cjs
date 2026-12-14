@@ -5,6 +5,42 @@ const vm = require('node:vm');
 const { parseHTML } = require('linkedom');
 
 const sidebar = fs.readFileSync(path.join(__dirname, '..', 'same-tab-sidebar.js'), 'utf8');
+const content = fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8');
+
+async function checkPreview(outer) {
+  const frame = outer.createElement('iframe');
+  frame.className = 'v2p-topic-preview-frame';
+  outer.body.append(frame);
+  const { document, window } = parseHTML('<html><body><div id="Wrapper"></div></body></html>');
+  const top = {};
+  // linkedom 的观察器只能收到所属文档的通知，模拟 Chrome 跨文档观察。
+  class FrameObserver {
+    constructor(callback) {
+      this.callback = callback;
+      this.observers = [];
+    }
+    observe(node, options) {
+      const observer = new node.ownerDocument.defaultView.MutationObserver(this.callback);
+      observer.observe(node, options);
+      this.observers.push(observer);
+    }
+    disconnect() { this.observers.forEach(observer => observer.disconnect()); }
+  }
+  vm.runInNewContext(content, {
+    document, location: { hostname: 'www.v2ex.com' }, MutationObserver: FrameObserver,
+    AskManyAdapters: { bySite: () => ({ id: 'v2ex' }) },
+    window: { top, parent: top, self: window, frameElement: frame, addEventListener: window.addEventListener.bind(window) },
+  });
+  const preview = document.getElementById('Wrapper');
+  assert(preview.classList.contains('Night'), 'the preview should inherit the dark list theme');
+  preview.classList.remove('Night');
+  await new Promise(resolve => setImmediate(resolve));
+  assert(preview.classList.contains('Night'), 'late Polish initialization should not reset the preview');
+  outer.documentElement.dataset.siteTheme = 'light';
+  outer.getElementById('Wrapper').classList.remove('Night');
+  await new Promise(resolve => setImmediate(resolve));
+  assert(!preview.classList.contains('Night'), 'the open preview should follow the switch to light');
+}
 
 async function openSite(html, siteId, theme) {
   const { window, document } = parseHTML(html);
@@ -37,6 +73,7 @@ async function openSite(html, siteId, theme) {
   wrapper.classList.remove('Night');
   await new Promise(resolve => setImmediate(resolve));
   assert(wrapper.classList.contains('Night'), 'Polish initialization must respect the saved dark mode');
+  await checkPreview(document);
   const auto = await openSite(v2ex.replace('site-theme="dark"', 'site-theme="auto"'), 'v2ex');
   assert(!auto.document.getElementById('Wrapper').classList.contains('Night'));
 
